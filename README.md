@@ -1,3 +1,5 @@
+**繁體中文** | [English](README.en.md)
+
 # U7Revisited_ZH — 創世紀 VII 繁體中文高清重製版（Black Gate & Serpent Isle）
 
 本專案為基於 [ViridianGames/U7Revisited](https://github.com/ViridianGames/U7Revisited) 延伸開發之繁體中文與高解析度寫實重製分支，主要支援 **《創世紀 VII：黑月之門》（Black Gate，`U7Revisited.exe`）**，並同步實驗性移植 **《巨蛇之島》（Serpent Isle，`SIRevisited.exe`，目前尚在開發移植中、尚未完成）**。
