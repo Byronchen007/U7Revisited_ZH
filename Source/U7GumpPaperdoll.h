@@ -86,6 +86,9 @@ public:
 	// Floating: this gump is under the mouse. Embedded: cursor is on the panel and no other gump owns it.
 	bool IsInteractiveTopmost() const;
 
+	// 於原生螢幕解析度繪製高清真人紙牌底圖（位於 3D 世界之上、GUI 層透明洞之下）
+	void DrawHdBackgroundNative() const;
+
 	// Handle dropping an object onto this paperdoll
 	// Returns true if the drop was handled, false otherwise
 	bool HandleDrop(U7Object* object, Vector2 mousePos);
@@ -97,6 +100,7 @@ public:
 private:
 	void EnsureGuiLoaded();
 	void ApplyPaperdollSpriteSource();
+	bool GetPaperdollDrawRect(Rectangle& outLogicalRect) const;
 
 	int m_npcId;               // Which NPC this paperdoll belongs to
 	int m_paperdollType;       // Index into m_paperdollData array

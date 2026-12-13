@@ -1,4 +1,5 @@
 #include "Geist/Globals.h"
+#include "Geist/Localization.h"
 #include "Geist/StateMachine.h"
 #include "Geist/Logging.h"
 #include "Geist/Engine.h"
@@ -222,9 +223,11 @@ void LoadingState::Draw()
 	{
 		BeginTextureMode(g_guiRenderTarget);
 		ClearBackground(BLACK);
-		std::string missingDataText = "Ultima VII files not found.  They should go into the " + g_Engine->m_EngineConfig.GetString("data_path") + " folder.";
+		std::string missingDataText = Localization::IsLocalized()
+			? (Localization::GetUiText("MISSING_U7_DATA_PREFIX") + g_Engine->m_EngineConfig.GetString("data_path") + Localization::GetUiText("MISSING_U7_DATA_SUFFIX"))
+			: ("Ultima VII files not found.  They should go into the " + g_Engine->m_EngineConfig.GetString("data_path") + " folder.");
 		DrawTextEx(*g_SmallFont, missingDataText.c_str(), Vector2{0, 0}, g_SmallFont->baseSize, 1, WHITE);
-		DrawTextEx(*g_SmallFont, "Press ESC to exit.", Vector2{ 0, g_SmallFont->baseSize * 2.0f }, g_SmallFont->baseSize, 1, WHITE);
+		DrawTextEx(*g_SmallFont, Localization::GetUiText("Press ESC to exit.").c_str(), Vector2{ 0, g_SmallFont->baseSize * 2.0f }, g_SmallFont->baseSize, 1, WHITE);
 		EndTextureMode();
 
 		DrawTexturePro(g_guiRenderTarget.texture,
@@ -253,7 +256,7 @@ struct LoadStageTimer
 		: m_label(label)
 		, m_started(GetTime())
 	{
-		PresentBusyFrame(m_label);
+		PresentBusyFrame(Localization::GetUiText(m_label));
 	}
 
 	~LoadStageTimer()
@@ -394,7 +397,7 @@ void LoadingState::UpdateLoading()
 			// hid the underlying tiles. We'll fix z-fighting/gaps/clipping on flats first.
 			AddConsoleString(std::string("Loading Roofs (flat tiles only)..."));
 			DebugPrint(std::string("Loading Roofs (flat tiles only; 3D morph roofs disabled)..."));
-			LoadRoofImages("Data/roofimages.csv");
+			LoadRoofImages(GetRoofImagesPath());
 			// LoadRoofMorphs("Data/roofload.csv"); // disabled: hide+morphroof 3D path
 			m_loadingRoofs = true;
 			return;
@@ -974,8 +977,9 @@ void LoadingState::LoadFaces()
 				frameOffsets[i].fileOffset = ReadU32(shapes);
 			}
 
-			//  Read the frame data.
-			for (unsigned int i = 0; i < frameCount; ++i)
+			//  Read the frame data（限制不超過 g_shapeTable 的 32 幀上限）
+			const unsigned int safeFrameCount = std::min(frameCount, 32u);
+			for (unsigned int i = 0; i < safeFrameCount; ++i)
 			{
 				ShapeData& shapeData = g_shapeTable[thisShape][i];
 				//  Seek to the start of this frame's data.
@@ -1732,12 +1736,16 @@ void LoadingState::CreateShapeTable()
 
 	float profilingTime = GetTime();
 
-	for (int thisShape = 150; thisShape < 1024; ++thisShape)
+	for (int thisShape = 150; thisShape < 1024 && thisShape < static_cast<int>(shapeEntryMap.size()); ++thisShape)
 	{
 		PumpBusyFrame();
 		//  The next 874 entries (150-1023) are objects.
 
 		//  Read the shape data.
+		if (shapeEntryMap[thisShape].offset == 0 && shapeEntryMap[thisShape].length == 0)
+		{
+			continue;
+		}
 
 		shapes.seekg(shapeEntryMap[thisShape].offset);
 		unsigned int headerStart = shapes.tellg();
@@ -1760,8 +1768,9 @@ void LoadingState::CreateShapeTable()
 			//Log("Shape " + std::to_string(thisShape) + " has " + std::to_string(frameCount) + " frames.", "anims.log");
 
 
-			//  Read the frame data.
-			for (unsigned int i = 0; i < frameCount; ++i)
+			//  Read the frame data（限制不超過 g_shapeTable 的 32 幀上限）
+			const unsigned int safeFrameCount = std::min(frameCount, 32u);
+			for (unsigned int i = 0; i < safeFrameCount; ++i)
 			{
 				//Log("Processing Shape " + std::to_string(thisShape) + " Frame " + std::to_string(i), "anims.log");
 				int paletteNumber = 0;
@@ -1906,7 +1915,7 @@ void LoadingState::CreateShapeTable()
 		}
 	}
 
-	ifstream file("Data/shapetable.dat");
+	ifstream file(GetShapeTablePath());
 	if (file.is_open())
 	{
 		for (int i = 150; i < 1024; ++i)
@@ -2798,7 +2807,9 @@ void LoadingState::LoadInitialGameState()
 				//g_ObjectList[nextID]->m_UnitType = U7Object::UnitTypes::UNIT_TYPE_NPC; // commented out legacy
 
 
-				if (thisNPC.type != 0 && i != 139 && i != 148) // This NPC has an inventory
+				// 依據 Exult 標準規則判斷該 NPC 是否帶有物品背包流：
+				// 除了第 0 號主角外，需具備有效 referent 才讀取後續物品資料（相容 BG 與 SI）。
+				if (thisNPC.type != 0 && (thisNPC.referent != 0 || i == 0)) // This NPC has an inventory
 				{
 					unsigned char length = 99;
 					bool incontainer = false;
@@ -3046,6 +3057,14 @@ void LoadingState::LoadInitialGameState()
 			// INITGAME keeps some companions' weapons in their packs (the Avatar's
 			// dagger, Iolo's crossbow, Tseramed's arrows), but the original starts
 			// them readied. Ready the best carried weapon and its ammo, as Exult does.
+			// 巨蛇之島的開局同伴僅涵蓋 Dupre(1)、Shamino(2)、Iolo(3)
+			if (IsSerpentIsleMode())
+			{
+				const int kSiCompanionIds[] = { 0, 1, 2, 3 };
+				for (int npcId : kSiCompanionIds)
+					ReadyBestWeapon(npcId);
+			}
+			else
 			{
 				const int kCompanionNpcIds[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 10 };
 				for (int npcId : kCompanionNpcIds)
@@ -3076,7 +3095,11 @@ void LoadingState::LoadInitialGameState()
 
 void LoadingState::LoadNPCSchedules()
 {
-	ifstream file("Data/U7/STATIC/SCHEDULE.DAT", ios::binary);
+	std::string schedPath = g_Engine->m_EngineConfig.GetString("data_path");
+	if (schedPath.empty())
+		schedPath = "Data/U7";
+	schedPath += "/STATIC/SCHEDULE.DAT";
+	ifstream file(schedPath.c_str(), ios::binary);
 	if (file.is_open())
 	{
 		unsigned int npcCount = ReadU32(file); // Should be 256.

@@ -8,6 +8,7 @@
 #include "InputSystem.h"
 #include "Geist/Config.h"
 #include "Geist/Globals.h"
+#include "Geist/Localization.h"
 #include "Geist/ResourceManager.h"
 #include "U7Globals.h"
 
@@ -87,11 +88,28 @@ void GumpBook::Setup(const int book_type, const std::vector<std::string>& text)
 	case int(BookType::BOOK_GRAVESTONE):
 	case int(BookType::BOOK_PLAQUE):
 		{
-			// Decompiled tables list the bottom line first.
+			// 反編譯資料表將最底行放在陣列開頭，因此需反向讀取；
+			// 若處於本地化模式且文字已是 UTF-8 中文，避免誤觸發盧恩縮寫展開
 			m_signLines.clear();
 			for (auto thistext = text.rbegin(); thistext != text.rend(); ++thistext)
 			{
-				m_signLines.push_back(ExpandSignText(*thistext));
+				bool hasNonAscii = false;
+				for (unsigned char ch : *thistext)
+				{
+					if (ch >= 0x80)
+					{
+						hasNonAscii = true;
+						break;
+					}
+				}
+				if (Localization::IsLocalized() && hasNonAscii)
+				{
+					m_signLines.push_back(*thistext);
+				}
+				else
+				{
+					m_signLines.push_back(ExpandSignText(*thistext));
+				}
 			}
 		}
 		break;
@@ -168,6 +186,32 @@ int GumpBook::VisibleEnd(int start) const
 
 namespace
 {
+
+bool HasNonAsciiUtf8(const std::string& text)
+{
+	for (unsigned char ch : text)
+	{
+		if (ch >= 0x80)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// 去除原版腳本殘留的 '@' 或 '~' 裝飾符號，並保留正常標點與文字
+std::string StripSignDecorators(std::string s)
+{
+	while (!s.empty() && (s.front() == '@' || s.front() == '~' || s.front() == ' '))
+	{
+		s.erase(s.begin());
+	}
+	while (!s.empty() && (s.back() == '@' || s.back() == '~' || s.back() == ' '))
+	{
+		s.pop_back();
+	}
+	return s;
+}
 
 // Same face and line spacing as the rest of the interface.
 int UiBookLineStep()
@@ -264,14 +308,41 @@ int PaintUiBookText(const char* text, int length, int x, int y, int w, int h, bo
 			}
 		}
 		const char* wordEnd = word;
-		while (wordEnd < end)
+		// 若開頭為非 ASCII UTF-8（如中文），以單一字元（並附帶緊隨的避頭標點）為斷行單元
+		if (static_cast<unsigned char>(*wordEnd) >= 0x80)
 		{
-			const char wordChar = *wordEnd;
-			if (wordChar == ' ' || wordChar == '\t' || wordChar == '\n' || wordChar == '\r' || wordChar == '^')
+			const unsigned char lead = static_cast<unsigned char>(*wordEnd);
+			size_t adv = 1;
+			if ((lead & 0xE0) == 0xC0) adv = 2;
+			else if ((lead & 0xF0) == 0xE0) adv = 3;
+			else if ((lead & 0xF8) == 0xF0) adv = 4;
+			wordEnd += adv;
+			if (wordEnd > end) wordEnd = end;
+			// 若緊跟禁則避頭標點，一併附著以免斷在行首
+			while (wordEnd < end && static_cast<unsigned char>(*wordEnd) >= 0x80)
 			{
-				break;
+				size_t peekIdx = 0;
+				const std::string rest(wordEnd, static_cast<size_t>(end - wordEnd));
+				const uint32_t nextCp = Localization::NextUtf8Codepoint(rest, peekIdx);
+				if (!Localization::IsNoLineStartPunctuation(nextCp) || peekIdx == 0)
+				{
+					break;
+				}
+				wordEnd += peekIdx;
 			}
-			++wordEnd;
+		}
+		else
+		{
+			while (wordEnd < end)
+			{
+				const char wordChar = *wordEnd;
+				if (wordChar == ' ' || wordChar == '\t' || wordChar == '\n' || wordChar == '\r' || wordChar == '^' ||
+				    static_cast<unsigned char>(wordChar) >= 0x80)
+				{
+					break;
+				}
+				++wordEnd;
+			}
 		}
 		if (wordEnd == word)
 		{
@@ -601,6 +672,164 @@ void GumpBook::Draw()
 
 void GumpBook::DrawSignLines(int bookX, int bookY)
 {
+	if (m_signLines.empty())
+	{
+		return;
+	}
+
+	bool hasLocalizedText = false;
+	const std::shared_ptr<Font>& signCjkFont = g_ConversationFont ? g_ConversationFont : g_SmallFont;
+	if (Localization::IsLocalized() && signCjkFont)
+	{
+		for (const std::string& line : m_signLines)
+		{
+			if (HasNonAsciiUtf8(line))
+			{
+				hasLocalizedText = true;
+				break;
+			}
+		}
+	}
+
+	const BookData& data = m_bookData[m_bookType];
+	const int boxX = bookX + static_cast<int>(data.m_boxOffset.x);
+	const int boxY = bookY + static_cast<int>(data.m_boxOffset.y);
+	const int boxW = static_cast<int>(data.m_boxSize.x);
+	const int boxH = static_cast<int>(data.m_boxSize.y);
+
+	if (hasLocalizedText)
+	{
+		// 依據木牌／墓碑／銅匾實測底色設定高對比字色與描邊／陰影與邊界內距
+		Color mainColor = WHITE;
+		Color shadowColor = BLACK;
+		bool fullOutline = false;
+		int padX = 20;
+		int padY = 10;
+
+		if (data.m_bookType == BookType::BOOK_WOODEN_SIGN)
+		{
+			mainColor = Color{ 244, 226, 186, 255 };
+			shadowColor = Color{ 28, 16, 8, 230 };
+			fullOutline = true;
+			padX = 18;
+			padY = 8;
+		}
+		else if (data.m_bookType == BookType::BOOK_GRAVESTONE)
+		{
+			mainColor = Color{ 28, 28, 32, 255 };
+			shadowColor = Color{ 216, 216, 222, 185 };
+			fullOutline = false;
+			padX = 24;
+			padY = 12;
+		}
+		else // BOOK_PLAQUE
+		{
+			mainColor = Color{ 36, 22, 6, 255 };
+			shadowColor = Color{ 255, 234, 152, 170 };
+			fullOutline = false;
+			padX = 20;
+			padY = 10;
+		}
+
+		const int innerX = boxX + padX;
+		const int innerY = boxY + padY;
+		const int innerW = std::max(40, boxW - padX * 2);
+		const int innerH = std::max(40, boxH - padY * 2);
+
+		// 清理每行首尾裝飾符，濾除首尾空行，保留中間刻意空行
+		std::vector<std::string> cleanLines;
+		cleanLines.reserve(m_signLines.size());
+		for (const std::string& raw : m_signLines)
+		{
+			cleanLines.push_back(StripSignDecorators(raw));
+		}
+		while (!cleanLines.empty() && cleanLines.front().empty())
+		{
+			cleanLines.erase(cleanLines.begin());
+		}
+		while (!cleanLines.empty() && cleanLines.back().empty())
+		{
+			cleanLines.pop_back();
+		}
+		if (cleanLines.empty())
+		{
+			return;
+		}
+
+		// 優先使用 18px 清晰大字級（取自 signCjkFont），若行數多或過寬則自動縮放至最低 14px，再不足才折行
+		const float maxFontSize = static_cast<float>(signCjkFont->baseSize);
+		float chosenSize = std::min(18.0f, maxFontSize);
+		std::vector<std::string> wrappedLines;
+
+		for (float trySize = chosenSize; trySize >= 14.0f; trySize -= 1.0f)
+		{
+			std::vector<std::string> candidate;
+			for (const std::string& line : cleanLines)
+			{
+				if (line.empty())
+				{
+					candidate.emplace_back();
+					continue;
+				}
+				const std::vector<std::string> parts = Localization::WrapUtf8Lines(
+					line,
+					static_cast<float>(innerW),
+					[&](const std::string& s)
+					{
+						return MeasureTextEx(*signCjkFont, s.c_str(), trySize, 1.0f).x;
+					});
+				candidate.insert(candidate.end(), parts.begin(), parts.end());
+			}
+
+			const float lineStep = trySize * 1.15f;
+			const float totalH = static_cast<float>(candidate.size()) * lineStep;
+			if (totalH <= static_cast<float>(innerH) || trySize <= 14.0f)
+			{
+				chosenSize = trySize;
+				wrappedLines = std::move(candidate);
+				break;
+			}
+		}
+
+		const float lineStep = chosenSize * 1.15f;
+		const int lineCount = static_cast<int>(wrappedLines.size());
+		float gap = (static_cast<float>(innerH) - static_cast<float>(lineCount) * lineStep) /
+		            static_cast<float>(lineCount + 1);
+		if (gap < 0.0f)
+		{
+			gap = 0.0f;
+		}
+
+		BeginScissorMode(boxX, boxY, boxW, boxH);
+		float y = static_cast<float>(innerY);
+		for (const std::string& line : wrappedLines)
+		{
+			y += gap;
+			if (!line.empty())
+			{
+				const float textWidth = MeasureTextEx(*signCjkFont, line.c_str(), chosenSize, 1.0f).x;
+				const float drawX = std::floor(static_cast<float>(innerX) + (static_cast<float>(innerW) - textWidth) * 0.5f);
+				const float drawY = std::floor(y);
+
+				if (fullOutline)
+				{
+					DrawTextEx(*signCjkFont, line.c_str(), { drawX - 1.0f, drawY }, chosenSize, 1.0f, shadowColor);
+					DrawTextEx(*signCjkFont, line.c_str(), { drawX + 1.0f, drawY }, chosenSize, 1.0f, shadowColor);
+					DrawTextEx(*signCjkFont, line.c_str(), { drawX, drawY - 1.0f }, chosenSize, 1.0f, shadowColor);
+					DrawTextEx(*signCjkFont, line.c_str(), { drawX, drawY + 1.0f }, chosenSize, 1.0f, shadowColor);
+				}
+				else
+				{
+					DrawTextEx(*signCjkFont, line.c_str(), { drawX + 1.0f, drawY + 1.0f }, chosenSize, 1.0f, shadowColor);
+				}
+				DrawTextEx(*signCjkFont, line.c_str(), { drawX, drawY }, chosenSize, 1.0f, mainColor);
+			}
+			y += lineStep;
+		}
+		EndScissorMode();
+		return;
+	}
+
 	int fontShape = 1;
 	if (m_bookType == int(BookType::BOOK_PLAQUE))
 	{
@@ -612,16 +841,11 @@ void GumpBook::DrawSignLines(int bookX, int bookY)
 	}
 
 	const U7VgaFont* font = GetU7VgaFont(fontShape);
-	if (!font || m_signLines.empty())
+	if (!font)
 	{
 		return;
 	}
 
-	const BookData& data = m_bookData[m_bookType];
-	const int boxX = bookX + static_cast<int>(data.m_boxOffset.x);
-	const int boxY = bookY + static_cast<int>(data.m_boxOffset.y);
-	const int boxW = static_cast<int>(data.m_boxSize.x);
-	const int boxH = static_cast<int>(data.m_boxSize.y);
 	const int lineCount = static_cast<int>(m_signLines.size());
 	const int lineHeight = font->LineHeight();
 	int gap = (boxH - lineCount * lineHeight) / (lineCount + 1);

@@ -15,6 +15,8 @@
 #include "U7Player.h"
 #include "Terrain.h"
 #include "Logging.h"
+#include "Geist/PixelUpscaler.h"
+#include "Geist/RealisticMaterials.h"
 #include "raymath.h"
 
 #include <algorithm>
@@ -719,8 +721,18 @@ void Terrain::EnsurePatchResources(int patchSize)
 		UnloadTexture(m_lightTexture);
 		m_lightTexture = {};
 	}
+	if (m_materialMaskTexture.id > 0)
+	{
+		UnloadTexture(m_materialMaskTexture);
+		m_materialMaskTexture = {};
+	}
 
-	m_currentTerrain = LoadRenderTexture(patchSize * 8, patchSize * 8);
+	const int tScale = std::min(PixelUpscaler::GetScale(), 2);
+	m_currentTerrain = LoadRenderTexture(patchSize * 8 * tScale, patchSize * 8 * tScale);
+	if (tScale > 1 && m_currentTerrain.texture.id > 0)
+	{
+		SetTextureFilter(m_currentTerrain.texture, TEXTURE_FILTER_ANISOTROPIC_4X);
+	}
 	{
 		Image lightImage = GenImageColor(patchSize, patchSize, WHITE);
 		m_lightTexture = LoadTextureFromImage(lightImage);
@@ -728,8 +740,22 @@ void Terrain::EnsurePatchResources(int patchSize)
 		SetTextureFilter(m_lightTexture, TEXTURE_FILTER_POINT);
 		SetTextureWrap(m_lightTexture, TEXTURE_WRAP_CLAMP);
 	}
+	{
+		Image maskImage = GenImageColor(patchSize, patchSize, Color{ 0, 0, 0, 255 });
+		m_materialMaskTexture = LoadTextureFromImage(maskImage);
+		UnloadImage(maskImage);
+		SetTextureFilter(m_materialMaskTexture, TEXTURE_FILTER_POINT);
+		SetTextureWrap(m_materialMaskTexture, TEXTURE_WRAP_CLAMP);
+		m_materialMaskPixels.assign(static_cast<size_t>(patchSize * patchSize), Color{ 0, 0, 0, 255 });
+	}
 	m_cellModel = LoadModelFromMesh(GenMeshPlane(static_cast<float>(patchSize), static_cast<float>(patchSize), 1, 1));
 	SetMaterialTexture(&m_cellModel.materials[0], MATERIAL_MAP_DIFFUSE, m_currentTerrain.texture);
+	if (RealisticMaterials::IsReady() && RealisticMaterials::GetTerrainShader().id > 0)
+	{
+		m_cellModel.materials[0].shader = RealisticMaterials::GetTerrainShader();
+		SetMaterialTexture(&m_cellModel.materials[0], MATERIAL_MAP_SPECULAR, RealisticMaterials::GetMaterialAtlas());
+		SetMaterialTexture(&m_cellModel.materials[0], MATERIAL_MAP_NORMAL, m_materialMaskTexture);
+	}
 
 	m_allocatedPatchSize = patchSize;
 	g_terrainPatchSize = patchSize;
@@ -768,10 +794,20 @@ Terrain::~Terrain()
 		UnloadTexture(m_lightTexture);
 		m_lightTexture = {};
 	}
+	if (m_materialMaskTexture.id > 0)
+	{
+		UnloadTexture(m_materialMaskTexture);
+		m_materialMaskTexture = {};
+	}
 	if (m_terrainColorImage.data != nullptr)
 	{
 		UnloadImage(m_terrainColorImage);
 		m_terrainColorImage = { 0 };
+	}
+	if (m_terrainUpscaledImage.data != nullptr)
+	{
+		UnloadImage(m_terrainUpscaledImage);
+		m_terrainUpscaledImage = { 0 };
 	}
 	if (m_terrainIndexImage.data != nullptr)
 	{
@@ -801,14 +837,35 @@ void Terrain::UpdateTerrainTexture(Image img)
 	if (m_terrainColorImage.data != nullptr)
 	{
 		UnloadImage(m_terrainColorImage);
+		m_terrainColorImage = { 0 };
 	}
-	// Keep a CPU copy so palette cycling can rewrite water pixels.
+	if (m_terrainUpscaledImage.data != nullptr)
+	{
+		UnloadImage(m_terrainUpscaledImage);
+		m_terrainUpscaledImage = { 0 };
+	}
+	// Keep a CPU copy so palette-cycling water pixels can be recolored.
 	m_terrainColorImage = ImageCopy(img);
+	m_terrainAtlasScale = std::min(PixelUpscaler::GetScale(), 2);
 
 	if (m_terrainTiles.id > 0)
 	{
 		UnloadTexture(m_terrainTiles);
+		m_terrainTiles = { 0 };
 	}
+	if (m_terrainAtlasScale > 1 && m_terrainColorImage.width >= 8 && m_terrainColorImage.height >= 8)
+	{
+		m_terrainUpscaledImage = PixelUpscaler::UpscaleTiledRgba(m_terrainColorImage, 8, m_terrainAtlasScale);
+		if (m_terrainUpscaledImage.data != nullptr)
+		{
+			m_terrainTiles = LoadTextureFromImage(m_terrainUpscaledImage);
+			SetTextureFilter(m_terrainTiles, TEXTURE_FILTER_BILINEAR);
+			SetTextureWrap(m_terrainTiles, TEXTURE_WRAP_CLAMP);
+			MarkDirty();
+			return;
+		}
+	}
+	m_terrainAtlasScale = 1;
 	m_terrainTiles = LoadTextureFromImage(m_terrainColorImage);
 	SetTextureFilter(m_terrainTiles, TEXTURE_FILTER_POINT);
 	MarkDirty();
@@ -878,10 +935,24 @@ void Terrain::ApplyPaletteToTerrainAtlas()
 				const int idx = idxSample.r;
 				ImageDrawPixel(&m_terrainColorImage, atlasX, atlasY, g_runtimePalette[idx]);
 			}
+
+			// 若啟用高清地形圖集，僅對本次變動到的單一 8x8 tile 局部重算高清像素
+			if (m_terrainAtlasScale > 1 && m_terrainUpscaledImage.data != nullptr)
+			{
+				PixelUpscaler::UpscaleSingleTileInto(
+					m_terrainColorImage, m_terrainUpscaledImage, shape, frame, 8, m_terrainAtlasScale);
+			}
 		}
 	}
 
-	UpdateTexture(m_terrainTiles, m_terrainColorImage.data);
+	if (m_terrainAtlasScale > 1 && m_terrainUpscaledImage.data != nullptr)
+	{
+		UpdateTexture(m_terrainTiles, m_terrainUpscaledImage.data);
+	}
+	else
+	{
+		UpdateTexture(m_terrainTiles, m_terrainColorImage.data);
+	}
 	// Atlas contents changed → ground RT must re-blit tiles.
 	MarkDirty();
 }
@@ -890,6 +961,16 @@ void Terrain::Draw()
 {
 	int camX = 0, camZ = 0;
 	GetTerrainPatchCenterTiles(camX, camZ);
+	const int patch = std::max(2, g_terrainPatchSize);
+
+	if (RealisticMaterials::IsReady() && RealisticMaterials::GetTerrainShader().id > 0 && m_cellModel.meshCount > 0)
+	{
+		m_cellModel.materials[0].shader = RealisticMaterials::GetTerrainShader();
+		SetMaterialTexture(&m_cellModel.materials[0], MATERIAL_MAP_SPECULAR, RealisticMaterials::GetMaterialAtlas());
+		SetMaterialTexture(&m_cellModel.materials[0], MATERIAL_MAP_NORMAL, m_materialMaskTexture);
+		RealisticMaterials::UpdateTerrainPatchUniforms(camX - (patch / 2), camZ - (patch / 2), patch);
+	}
+
 	DrawModel(m_cellModel, { float(camX), 0, float(camZ) }, 1, WHITE);
 }
 
@@ -1233,6 +1314,9 @@ void Terrain::UpdateTerrainTiles()
 	BeginTextureMode(m_currentTerrain);
 	ClearBackground(BLANK);
 
+	const int tilePx = 8 * std::max(1, m_terrainAtlasScale);
+	const bool fillMask = (m_materialMaskTexture.id > 0 && m_materialMaskPixels.size() == static_cast<size_t>(patch * patch));
+
 	for (int i = camX - (patch / 2); i <= camX + (patch / 2 - 1); ++i)
 	{
 		for (int j = camZ - (patch / 2); j <= camZ + (patch / 2 - 1); ++j)
@@ -1244,12 +1328,17 @@ void Terrain::UpdateTerrainTiles()
 
 			const int cellx = (patch / 2) + i - camX;
 			const int celly = patch - ((patch / 2) + j - camZ);
+			const int lightY = (patch / 2) + j - camZ;
 
 			// Exult dungeon blackness: exterior tiles go black under a mountain.
 			if (g_dungeonViewActive && g_pathfindingSystem
 				&& !g_pathfindingSystem->IsDungeonTile(i, j))
 			{
-				DrawRectangle(cellx * 8, (celly - 1) * 8, 8, 8, BLACK);
+				DrawRectangle(cellx * tilePx, (celly - 1) * tilePx, tilePx, tilePx, BLACK);
+				if (fillMask && cellx >= 0 && cellx < patch && lightY >= 0 && lightY < patch)
+				{
+					m_materialMaskPixels[static_cast<size_t>(lightY * patch + cellx)] = Color{ 0, 0, 0, 0 };
+				}
 				continue;
 			}
 
@@ -1267,22 +1356,30 @@ void Terrain::UpdateTerrainTiles()
 				prevFrame = framenum;
 			}
 
+			if (fillMask && cellx >= 0 && cellx < patch && lightY >= 0 && lightY < patch)
+			{
+				m_materialMaskPixels[static_cast<size_t>(lightY * patch + cellx)] = RealisticMaterials::ClassifyTerrainShape(shapenum, IsSerpentIsleMode());
+			}
+
 			// Lighting grid uses world-relative cell coords (not flipped Y).
-			const int lightY = (patch / 2) + j - camZ;
 			const Color light = (cellx >= 0 && cellx < patch && lightY >= 0 && lightY < patch)
 				? m_cellLighting[cellx][lightY]
 				: AmbientLightingColor();
 
 			DrawTexturePro(
 				m_terrainTiles,
-				{ float(shapenum * 8), float(framenum * 8), 8, 8 },
-				{ float(cellx * 8), float(celly * 8), 8, -8 },
+				{ float(shapenum * tilePx), float(framenum * tilePx), float(tilePx), float(tilePx) },
+				{ float(cellx * tilePx), float(celly * tilePx), float(tilePx), -float(tilePx) },
 				{ 0, 0 },
 				0,
 				light);
 		}
 	}
 	EndTextureMode();
+	if (fillMask)
+	{
+		UpdateTexture(m_materialMaskTexture, m_materialMaskPixels.data());
+	}
 }
 
 void Terrain::SetupChunkData()

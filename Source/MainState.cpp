@@ -1,5 +1,6 @@
 #include "Geist/Globals.h"
 #include "Geist/Logging.h"
+#include "Geist/Localization.h"
 #include "Geist/Gui.h"
 #include "Geist/GuiElements.h"
 #include "Geist/ParticleSystem.h"
@@ -37,6 +38,8 @@
 #include <fstream>
 #include <cctype>
 #include <optional>
+#include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -100,15 +103,15 @@ namespace
 	constexpr float kStatsPanelTabBoxRight = kStatsPanelX + 133.0f;
 	constexpr int kStatsPanelTabCount = 3;
 
-	const char* StatsPanelTabLabel(MainState::StatsPanelMode mode)
+	std::string StatsPanelTabLabel(MainState::StatsPanelMode mode)
 	{
 		switch (mode)
 		{
-		case MainState::StatsPanelMode::Equip: return "Equip";
-		case MainState::StatsPanelMode::Stats: return "Stats";
-		case MainState::StatsPanelMode::Backpack: return "Pack";
+		case MainState::StatsPanelMode::Equip: return Localization::GetUiText("Equip", "Equip");
+		case MainState::StatsPanelMode::Stats: return Localization::GetUiText("Stats", "Stats");
+		case MainState::StatsPanelMode::Backpack: return Localization::GetUiText("Pack", "Pack");
 		}
-		return "Stats";
+		return Localization::GetUiText("Stats", "Stats");
 	}
 
 	Rectangle StatsPanelTabRect(int tabIndex)
@@ -192,8 +195,10 @@ namespace
 			mid->DrawScaled(Rectangle{ x + leftW, y, centerW, height }, Vector2{ 0, 0 }, 0, tint);
 		right->DrawScaled(Rectangle{ x + leftW + centerW, y, rightW, height }, Vector2{ 0, 0 }, 0, tint);
 
-		DrawStringCentered(g_SmallFont.get(), g_SmallFont->baseSize, label,
-			Vector2{ x + width * 0.5f, y + height * 0.6f },
+		// 限制按鈕標籤字級為 10px，避免 12px 中文超出 12px 高分頁按鈕上下邊緣
+		const float btnFontSize = std::min(float(g_SmallFont->baseSize), 10.0f);
+		DrawStringCentered(g_SmallFont.get(), btnFontSize, label,
+			Vector2{ x + width * 0.5f, y + height * 0.55f },
 			selected ? WHITE : Color{ 180, 180, 180, 255 });
 	}
 
@@ -217,7 +222,8 @@ namespace
 
 	void DrawStatsValueRight(const std::string& text, float y)
 	{
-		const float fontSize = float(g_SmallFont.get()->baseSize);
+		// 固定使用狀態欄背景原設計 9px 字級，避免受 12px CJK 字型放大導致與背景欄位錯位
+		constexpr float fontSize = 9.0f;
 		const float width = MeasureTextEx(*g_SmallFont, text.c_str(), fontSize, 1).x;
 		DrawOutlinedText(g_SmallFont, text, { kStatsValueRight - width, y }, fontSize, 1, WHITE);
 	}
@@ -472,8 +478,7 @@ void MainState::OnEnter()
 		m_npcPathfindingEnabled = true;
 
 		// Mark loaded NPC objects to follow schedules, except party members.
-		// Fresh intro: Iolo (1), Petre (11), Finnigan (12) stay off until the cutscene
-		// finishes (Iolo joins via utility_intro_script add_to_party after his talk).
+		// Fresh intro: BG 鎖住 Iolo(1), Petre(11), Finnigan(12)；SI 鎖住 Dupre(1), Shamino(2), Iolo(3)。
 		for (const auto& [id, npcData] : g_NPCData)
 		{
 			if (!npcData) continue;
@@ -481,9 +486,14 @@ void MainState::OnEnter()
 			// Skip NPCs in player's party so they stay under player control
 			if (g_Player && g_Player->NPCIDInParty(id))
 				continue;
-			// Intro cast — do not schedule until after the cutscene (load-from-save skips intro).
-			if (!m_loadOnEntry && (id == 1 || id == 11 || id == 12))
-				continue;
+			// 開場主要角色在演出結束前不啟用日常排程
+			if (!m_loadOnEntry)
+			{
+				if (IsSerpentIsleMode() && (id == 1 || id == 2 || id == 3))
+					continue;
+				if (!IsSerpentIsleMode() && (id == 1 || id == 11 || id == 12))
+					continue;
+			}
 			auto itObj = g_objectList.find(npcData->m_objectID);
 			if (itObj != g_objectList.end() && itObj->second)
 			{
@@ -498,8 +508,9 @@ void MainState::OnEnter()
 			// A new-game plasma hold does not belong on the load-from-save path.
 			m_newGamePlasmaUntil = 0.0;
 			EndBusyFrame();
-			// Load-from-save: ensure Iolo is in the party (save may already list him).
-			g_Player->AddPartyMember(1);
+			// Load-from-save: ensure Iolo is in the party in Black Gate (save may already list him).
+			if (!IsSerpentIsleMode())
+				g_Player->AddPartyMember(1);
 			m_loadOnEntry = false;
 			m_ranIntroScript = true;
 			m_introScriptRunning = false;
@@ -513,8 +524,54 @@ void MainState::OnEnter()
 			m_fadeTime = 1.0f;
 			m_currentFadeAlpha = 255;
 		}
-		// Fresh Trinsic start: the title hands off on the red plasma. Set up the
-		// intro camera and cast under that wash, wait out schedules, then fade+music.
+		// 巨蛇之島新遊戲：比照黑月之門執行原版海岸登陸與傳送風暴開場演出 (si_intro_script)
+		else if (IsSerpentIsleMode())
+		{
+			m_ranIntroScript = false;
+			m_introScriptRunning = false;
+			m_awaitingInitialScheduleSettle = false;
+			m_newGamePlasmaUntil = 0.0;
+			EndBusyFrame();
+
+			// 先將聖者置於黃金安卡號旁海岸並讓三位夥伴暫停日常排程，靜待 Lua 開場腳本開演
+			if (g_NPCData.count(0) && g_NPCData[0] && g_NPCData[0]->m_objectID >= 0)
+			{
+				auto itAvatar = g_objectList.find(g_NPCData[0]->m_objectID);
+				if (itAvatar != g_objectList.end() && itAvatar->second)
+				{
+					itAvatar->second->SetPos(Vector3{ 401.0f, 0.0f, 2480.0f });
+					itAvatar->second->m_ShouldDraw = true;
+				}
+			}
+			for (int compId : { 1, 2, 3 })
+			{
+				if (g_NPCData.count(compId) && g_NPCData[compId] && g_NPCData[compId]->m_objectID >= 0)
+				{
+					auto itComp = g_objectList.find(g_NPCData[compId]->m_objectID);
+					if (itComp != g_objectList.end() && itComp->second)
+					{
+						itComp->second->m_followingSchedule = false;
+						itComp->second->m_pathWaypoints.clear();
+						itComp->second->m_currentWaypointIndex = 0;
+						itComp->second->m_isMoving = false;
+					}
+				}
+			}
+
+			g_camera.target = Vector3{ 400.0f, 0.0f, 2480.0f };
+			g_cameraRotation = 315.0f * DEG2RAD;
+			g_cameraDistance = 24.0f;
+			LockCameraToAvatar();
+			CameraUpdate(true);
+
+			m_showUIElements = false;
+			g_allowInput = false;
+
+			m_fadeState = FadeState::FADE_IN;
+			m_fadeDuration = 1.0f;
+			m_fadeTime = 1.0f;
+			m_currentFadeAlpha = 255;
+		}
 		else
 		{
 			// Do NOT AddPartyMember(1) here — party follow would pull Iolo to the
@@ -585,8 +642,17 @@ void MainState::OnEnter()
 		// Sandbox playtesting uses the female Avatar (walk sheet + shape 989).
 		if (g_Player)
 			g_Player->SetAvatarFemale();
-		g_Player->AddPartyMember(1); // Iolo
-		g_Player->AddPartyMember(2); // Spark (sandbox testing)
+		if (!IsSerpentIsleMode())
+		{
+			g_Player->AddPartyMember(1); // Iolo
+			g_Player->AddPartyMember(2); // Spark (sandbox testing)
+		}
+		else
+		{
+			g_Player->AddPartyMember(1); // Dupre
+			g_Player->AddPartyMember(2); // Shamino
+			g_Player->AddPartyMember(3); // Iolo
+		}
 
 		// SpawnMonster(14, 1044.0f, 0.0f, 2182.0f);
 		// SpawnMonster(14, 1042.0f, 0.0f, 2180.0f);
@@ -598,8 +664,8 @@ void MainState::OnEnter()
 		{
 			m_hasShownWelcomeMessages = true;
 			ClearConsole();
-			AddConsoleString(std::string("Welcome to Ultima VII: Revisited!"));
-			AddConsoleString(std::string("Press H at any time for help."));
+			AddConsoleString(Localization::GetUiText("Welcome to Ultima VII: Revisited!"));
+			AddConsoleString(Localization::GetUiText("Press H at any time for help."));
 			GiveSandboxReagentBag();
 		}
 	}
@@ -1294,7 +1360,7 @@ void MainState::HandleDebugKeys()
 		std::string reason;
 		if (!IsSaveLoadAllowed())
 		{
-			AddConsoleString("Saving and loading are disabled in Sandbox mode.", YELLOW);
+			AddConsoleString(Localization::GetUiText("Saving and loading are disabled in Sandbox mode."), YELLOW);
 		}
 		else if (!CanSaveNow(reason))
 		{
@@ -1329,7 +1395,7 @@ void MainState::HandleDebugKeys()
 		else
 		{
 			LockCameraToAvatar();
-			AddConsoleString("Camera locked to Avatar.", SKYBLUE);
+			AddConsoleString(Localization::GetUiText("Camera locked to Avatar."), SKYBLUE);
 		}
 	}
 
@@ -1569,17 +1635,17 @@ void MainState::HandleGameKeys()
 		{
 			m_showObjects = true;
 			m_heightCutoff = 4.0f;
-			AddConsoleString("Viewing First Floor");
+			AddConsoleString(Localization::GetUiText("Viewing First Floor"));
 		}
 		else if (m_heightCutoff == 4.0f)
 		{
 			m_heightCutoff = 10.0f;
-			AddConsoleString("Viewing Second Floor");
+			AddConsoleString(Localization::GetUiText("Viewing Second Floor"));
 		}
 		else if (m_heightCutoff == 10.0f)
 		{
 			m_heightCutoff = 16.0f;
-			AddConsoleString("Viewing Third Floor");
+			AddConsoleString(Localization::GetUiText("Viewing Third Floor"));
 		}
 	}
 
@@ -1588,18 +1654,18 @@ void MainState::HandleGameKeys()
 		if (m_heightCutoff == 16.0f)
 		{
 			m_heightCutoff = 10.0f;
-			AddConsoleString("Viewing Second Floor");
+			AddConsoleString(Localization::GetUiText("Viewing Second Floor"));
 		}
 		else if (m_heightCutoff == 10.0f)
 		{
 			m_heightCutoff = 4.0f;
-			AddConsoleString("Viewing First Floor");
+			AddConsoleString(Localization::GetUiText("Viewing First Floor"));
 		}
 		else if (m_heightCutoff == 4.0f)
 		{
 			m_heightCutoff = 0.0f;
 			m_showObjects = false;
-			AddConsoleString("Viewing Ground");
+			AddConsoleString(Localization::GetUiText("Viewing Ground"));
 		}
 	}
 
@@ -2183,7 +2249,7 @@ void MainState::OpenUseCursorContainer(U7Object* object)
 	ClearObjectInfoTooltip();
 	if (object->IsLocked())
 	{
-		Bark(object, "Locked");
+		Bark(object, Localization::GetUiText("Locked", "Locked"));
 		return;
 	}
 
@@ -2370,7 +2436,7 @@ void MainState::HandleLeftDoubleClick()
 				&& ut != U7Object::UnitTypes::UNIT_TYPE_MONSTER)
 			{
 				m_handledDoubleLeftClickThisFrame = true;
-				Bark(g_objectUnderMousePointer, "Locked");
+				Bark(g_objectUnderMousePointer, Localization::GetUiText("Locked", "Locked"));
 			}
 		}
 	}
@@ -3240,8 +3306,8 @@ void MainState::Update()
 
 	if (MainStateModes::MAIN_STATE_MODE_TRINSIC_DEMO == m_gameMode && m_ranIntroScript && g_allowInput && !m_helpConsoleLineShown)
 	{
-		AddConsoleString("Welcome to Ultima VII Revisited!", WHITE);
-		AddConsoleString("Press H for help.", WHITE);
+		AddConsoleString(Localization::GetUiText("Welcome to Ultima VII Revisited!"), WHITE);
+		AddConsoleString(Localization::GetUiText("Press H for help."), WHITE);
 		m_helpConsoleLineShown = true;
 	}
 
@@ -3713,9 +3779,10 @@ void MainState::Update()
 			&& m_fadeState != FadeState::FADE_IN
 			&& m_currentFadeAlpha == 0)
 		{
-			// Start the cutscene only after the title→game fade-in has finished.
+			// 標題畫面淡入結束後立即啟動對應版本的開場演出腳本
 			m_ranIntroScript = true;
-			NPCDebugPrint(g_ScriptingSystem->CallScript("utility_intro_script", { 1, 0 }));
+			const std::string introScript = IsSerpentIsleMode() ? "si_intro_script" : "utility_intro_script";
+			NPCDebugPrint(g_ScriptingSystem->CallScript(introScript, { 1, 0 }));
 		}
 	}
 
@@ -3898,7 +3965,7 @@ void MainState::OpenLoadSaveGump()
 {
 	if (!IsSaveLoadAllowed())
 	{
-		AddConsoleString("Saving and loading are disabled in Sandbox mode.", YELLOW);
+		AddConsoleString(Localization::GetUiText("Saving and loading are disabled in Sandbox mode."), YELLOW);
 		return;
 	}
 	Log("MainState::OpenLoadSaveGump - Pushing load/save state");
@@ -4545,8 +4612,9 @@ void MainState::Draw()
 	ClearBackground({ 0, 0, 0, 0 });
 
 	// Set custom blend mode to preserve destination alpha while blending RGB
-	rlSetBlendMode(BLEND_CUSTOM_SEPARATE);
+	// 依 rlgl.h 規範：必須先設定 BlendFactorsSeparate 再呼叫 rlSetBlendMode 才會立即送出 glBlendFuncSeparate
 	rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_MAX);
+	rlSetBlendMode(BLEND_CUSTOM_SEPARATE);
 
 	// Weather (fog/precip/sparkle) under HUD chrome and gumps — not over paperdoll/stats.
 	if (g_WeatherSystem)
@@ -4562,10 +4630,10 @@ void MainState::Draw()
 
 		//  Draw XY coordinates below the minimap
 		string minimapXY = "X: " + to_string(int(g_camera.target.x)) + " Y: " + to_string(int(g_camera.target.z)) + " ";
-		float textWidth = MeasureText(minimapXY.c_str(), g_Font->baseSize);
+		float textWidth = MeasureTextEx(*g_Font, minimapXY.c_str(), float(g_Font->baseSize), 1).x;
 		DrawTextEx(*g_SmallFont, minimapXY.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f }, g_SmallFont->baseSize, 1, WHITE);
 
-		string timeString = "Time: " + to_string(g_hour) + ":" + (g_minute < 10 ? "0" : "") + to_string(g_minute) + " (" + to_string(g_scheduleTime) + ")";
+		string timeString = Localization::GetUiText("Time: ") + to_string(g_hour) + ":" + (g_minute < 10 ? "0" : "") + to_string(g_minute) + " (" + to_string(g_scheduleTime) + ")";
 		DrawTextEx(*g_SmallFont, timeString.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f + g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
 
 		static const char* kMonthAbbr[12] = {
@@ -4573,8 +4641,9 @@ void MainState::Draw()
 			"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
 		};
 		const unsigned int mon = (g_month < 1u) ? 1u : ((g_month > 12u) ? 12u : g_month);
-		string dateString = "Date: " + string(g_dayOfMonth < 10 ? "0" : "") + to_string(g_dayOfMonth)
-			+ "/" + kMonthAbbr[mon - 1u];
+		string dateString = Localization::IsLocalized()
+			? (Localization::GetUiText("Date: ") + to_string(mon) + "月" + string(g_dayOfMonth < 10 ? "0" : "") + to_string(g_dayOfMonth) + "日")
+			: ("Date: " + string(g_dayOfMonth < 10 ? "0" : "") + to_string(g_dayOfMonth) + "/" + kMonthAbbr[mon - 1u]);
 		DrawTextEx(*g_SmallFont, dateString.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f + 2 * g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
 
 		// Draw character panel below xy/time
@@ -4637,8 +4706,18 @@ void MainState::Draw()
 		screenPos.x -= width / 2;
 		float height = g_ConversationFont->baseSize * 1.2;
 
-		DrawRectangleRounded({ screenPos.x, screenPos.y, width, height }, 5, 100, { 0, 0, 0, 192 });
-		DrawTextEx(*g_ConversationFont, m_barkText.c_str(), { float(screenPos.x) + xoffset / 2, float(screenPos.y) + (height * .1f) }, g_ConversationFont->baseSize, 1, YELLOW);
+		// 讀取對話氣泡背景不透明度（預設 0 為完全透明）
+		unsigned char barkBgAlpha = 0;
+		if (g_Engine != nullptr && g_Engine->m_EngineConfig.HasNumber("dialogue_bg_alpha"))
+		{
+			const int raw = static_cast<int>(std::lround(g_Engine->m_EngineConfig.GetNumber("dialogue_bg_alpha")));
+			barkBgAlpha = static_cast<unsigned char>(std::clamp(raw, 0, 255));
+		}
+		if (barkBgAlpha > 0)
+		{
+			DrawRectangleRounded({ screenPos.x, screenPos.y, width, height }, 5, 100, { 0, 0, 0, barkBgAlpha });
+		}
+		DrawOutlinedText(g_ConversationFont, m_barkText, { float(screenPos.x) + xoffset / 2, float(screenPos.y) + (height * .1f) }, g_ConversationFont->baseSize, 1, YELLOW);
 	}
 
 	// Pulse a ring around the Object Finder result the camera just jumped to
@@ -4683,6 +4762,28 @@ void MainState::Draw()
 	m_sandboxHelpScreen->Draw();
 
 	EndTextureMode();
+
+	// 於 3D 世界之上、g_guiRenderTarget 之下以原生螢幕解析度繪製高清紙牌底圖（確保裝備圖示與上層視窗遮擋正確）
+	if (!m_paused && m_showUIElements)
+	{
+		if (m_statsPanelMode == StatsPanelMode::Equip && m_statsPanelPaperdoll)
+		{
+			m_statsPanelPaperdoll->DrawHdBackgroundNative();
+		}
+		if (g_gumpManager)
+		{
+			for (const auto& gump : g_gumpManager->m_GumpList)
+			{
+				if (gump && !gump->GetIsDead())
+				{
+					if (auto* paperdoll = dynamic_cast<GumpPaperdoll*>(gump.get()))
+					{
+						paperdoll->DrawHdBackgroundNative();
+					}
+				}
+			}
+		}
+	}
 
 	DrawTexturePro(g_guiRenderTarget.texture,
 		{ 0, 0, float(g_guiRenderTarget.texture.width), float(g_guiRenderTarget.texture.height) },
@@ -4931,7 +5032,7 @@ void MainState::RebuildWorldFromLoadedData()
 	int npcCount = 0;
 	int placed = 0;
 	const double placeStart = GetTime();
-	PresentBusyFrame("Placing objects... 0 / " + std::to_string(worldTotal));
+	PresentBusyFrame(Localization::GetUiText("Placing objects... ") + "0 / " + std::to_string(worldTotal));
 	for (auto& [id, obj] : g_objectList)
 	{
 		if (obj != nullptr)
@@ -4953,7 +5054,7 @@ void MainState::RebuildWorldFromLoadedData()
 				++placed;
 				if ((placed & 63) == 0)
 				{
-					PumpBusyFrame("Placing objects... " + std::to_string(placed) + " / " + std::to_string(worldTotal));
+					PumpBusyFrame(Localization::GetUiText("Placing objects... ") + std::to_string(placed) + " / " + std::to_string(worldTotal));
 				}
 			}
 		}
@@ -4969,12 +5070,12 @@ void MainState::RebuildWorldFromLoadedData()
 	// One ground-cost bake covers doors and crates that moved since the map build.
 	if (g_pathfindingSystem)
 	{
-		PresentBusyFrame("Building walk map...");
+		PresentBusyFrame(Localization::GetUiText("Building walk map..."));
 		const double walkStart = GetTime();
 		g_pathfindingSystem->PopulateGroundCostMap();
 		walkMs = static_cast<int>((GetTime() - walkStart) * 1000.0 + 0.5);
 
-		PresentBusyFrame("Building roofs...");
+		PresentBusyFrame(Localization::GetUiText("Building roofs..."));
 		const double roofStart = GetTime();
 		g_pathfindingSystem->BuildChunkBuildingData();
 		roofMs = static_cast<int>((GetTime() - roofStart) * 1000.0 + 0.5);
@@ -5117,7 +5218,7 @@ void MainState::DrawStats()
 		magic = g_Player->GetMagic();
 		trainingpoints = g_Player->GetTrainingPoints();
 
-		DrawOutlinedText(g_SmallFont, g_Player->GetPlayerName().c_str(), { 546, 206 }, g_SmallFont.get()->baseSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, g_Player->GetPlayerName().c_str(), { 546, 204 }, 9.0f, 1, WHITE);
 	}
 	else
 	{
@@ -5128,7 +5229,7 @@ void MainState::DrawStats()
 		magic = g_NPCData[selectedNpcId]->magic;
 		trainingpoints = g_NPCData[selectedNpcId]->training;
 
-		DrawOutlinedText(g_SmallFont, g_NPCData[selectedNpcId]->name, { 546, 206 }, g_SmallFont.get()->baseSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, g_NPCData[selectedNpcId]->name, { 546, 204 }, 9.0f, 1, WHITE);
 	}
 
 	int hitsCurrent = 0;
@@ -5149,7 +5250,8 @@ void MainState::DrawStats()
 	const int manaMax = magic;
 	const int level = LevelFromExperience(xp);
 
-	int yoffset = g_SmallFont.get()->baseSize;
+	// 狀態欄數值使用固定 9px 行距，精準對齊原版背景標籤列
+	constexpr float yoffset = 9.0f;
 	DrawStatsValueRight(to_string(str), 208.0f + yoffset);
 	DrawStatsValueRight(to_string(dex), 208.0f + 2 * yoffset);
 	DrawStatsValueRight(to_string(iq), 208.0f + 3 * yoffset);
@@ -6574,7 +6676,10 @@ void MainState::RestoreCombatEncounter(const nlohmann::ordered_json& combat)
 
 	g_isCombatMode = true;
 	ClearCombatConsole();
-	AddCombatConsoleString(std::string("Combat restored (") + CombatStyleDisplayName(style) + ").", GREEN);
+	AddCombatConsoleString(
+		Localization::GetUiText("Combat restored (") + Localization::GetUiText(CombatStyleDisplayName(style)) +
+		(Localization::IsLocalized() ? "）。" : ")."),
+		GREEN);
 	m_combatPaused = combat.value("paused", true);
 	ReadIdList(combat, "participants", m_combatParticipants);
 
@@ -7252,7 +7357,7 @@ void MainState::HandleCombatOrdersClick()
 			IssueCombatSpellOrder(caster, m_combatSpellTargetingSpellId, clicked);
 
 		if (!clicked)
-			AddCombatConsoleString("Spell targeting cancelled.", YELLOW);
+			AddCombatConsoleString(Localization::GetUiText("Spell targeting cancelled."), YELLOW);
 		CancelCombatSpellTargeting();
 		return;
 	}
@@ -7267,9 +7372,11 @@ void MainState::HandleCombatOrdersClick()
 		const bool orderingAvatar = clicked->m_NPCID == 0 && AvatarHasManualOrders();
 		if (original && !orderingAvatar)
 		{
-			const std::string name = clicked->m_name.empty() ? "Companion" : clicked->m_name;
+			const std::string name = clicked->m_name.empty() ? Localization::GetUiText("Companion") : clicked->m_name;
+			const char* rawMode = AttackModeName(clicked->m_attackMode);
+			const std::string modeLabel = Localization::GetUiText(std::string("attack_mode_") + rawMode, rawMode);
 			AddCombatConsoleString(
-				name + " fights on their own (" + AttackModeName(clicked->m_attackMode) + ").",
+				name + Localization::GetUiText(" fights on their own (") + modeLabel + (Localization::IsLocalized() ? "）。" : ")."),
 				SKYBLUE);
 			return;
 		}
@@ -7277,14 +7384,14 @@ void MainState::HandleCombatOrdersClick()
 		if (original)
 		{
 			AddCombatConsoleString(
-				"Selected " + clicked->m_name + " — click an enemy or the ground.",
+				Localization::GetUiText("Selected ") + clicked->m_name + Localization::GetUiText(" — click an enemy or the ground."),
 				SKYBLUE);
 		}
 		else
 		{
 			AddCombatConsoleString(
-				"Selected " + clicked->m_name + " (" + DescribeCombatOrder(clicked)
-				+ ") — enemy/ground, or H Hold / A Automatic.",
+				Localization::GetUiText("Selected ") + clicked->m_name + " (" + DescribeCombatOrder(clicked)
+				+ ")" + Localization::GetUiText(" — enemy/ground, or H Hold / A Automatic."),
 				SKYBLUE);
 		}
 		return;
@@ -7670,29 +7777,36 @@ void MainState::BuildDemoHelpGUI()
     m_demoHelpScreen->SetLayout(20, 30, 600, 300, g_DrawScale, Gui::GUIP_USE_XY);
     m_demoHelpScreen->AddOctagonBox(GUI_DEMO_HELP_PANEL, 0, 0, 600, 300, g_Borders);
 
-    m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(), "How to play Ultima VII Revisited", 320, 12, 0, 0,
+    m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(),
+                              Localization::GetUiText("How to play Ultima VII Revisited"), 300, 10, 0, 0,
                               Color{255, 255, 255, 255}, GuiTextArea::CENTERED, 0, 1, true);
 
 	int idOffset = 1;
-	int textY = 18;
+	int textY = 26;
 
-	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "MOVEMENT:\nTo move the Avatar, you can:\n* Double-Right-Click to move to a location.\n* Use the WASD keys to move and Q and E to rotate the camera.\n* Hold the right mouse button to make the Avatar move towards the mouse cursor.", 10, textY,
-	                           0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(),
+	                           Localization::GetUiText("HELP_DEMO_MOVEMENT",
+	                           "MOVEMENT:\nTo move the Avatar, you can:\n* Double-Right-Click to move to a location.\n* Use the WASD keys to move and Q and E to rotate the camera.\n* Hold the right mouse button to make the Avatar move towards the mouse cursor."),
+	                           12, textY, 0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
-	textY += 76;
+	textY += 68;
 
-	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "CHARACTER SCREENS:\nDouble-Click the Avatar to open the Avatar's character screen.\nDouble-click the backpack to open it. From here, you can drag items onto the Avatar or into the world.\nClick the heart icon on a character's screen to see that character's stats.\nClick the disk icon to bring up the Save/Load screen.\nClick the check mark to close any open screen.", 10, textY,
-									0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(),
+									Localization::GetUiText("HELP_DEMO_CHARACTER",
+									"CHARACTER SCREENS:\nDouble-Click the Avatar to open the Avatar's character screen.\nDouble-click the backpack to open it. From here, you can drag items onto the Avatar or into the world.\nClick the heart icon on a character's screen to see that character's stats.\nClick the disk icon to bring up the Save/Load screen.\nClick the check mark to close any open screen."),
+									12, textY, 0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
-	textY += 92;
+	textY += 86;
 
-	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "INTERACTIONS:\nHold the mouse over an object to get a popup saying what it is.\nDrag objects and drop them on the Avatar or a party member (or an open backpack) to add them to inventory.\nDouble-click objects in the world to interact with them. If you can use an object on another object (like a key),\n     you get a green target cursor. Use this to select the target.\nDouble-click NPCs to talk to them.\n", 10, textY,
-								0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(),
+								Localization::GetUiText("HELP_DEMO_INTERACTIONS",
+								"INTERACTIONS:\nHold the mouse over an object to get a popup saying what it is.\nDrag objects and drop them on the Avatar or a party member (or an open backpack) to add them to inventory.\nDouble-click objects in the world to interact with them. If you can use an object on another object (like a key),\n     you get a green target cursor. Use this to select the target.\nDouble-click NPCs to talk to them.\n"),
+								12, textY, 0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 
     // Back button at bottom center
-	 m_demoHelpScreen->AddStretchButtonCentered(GUI_DEMO_HELP_BACK, 280,
-	 	 "Back to Game",
+	 m_demoHelpScreen->AddStretchButtonCentered(GUI_DEMO_HELP_BACK, 276,
+	 	 Localization::GetUiText("Back to Game"),
 	 	 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	 	 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
@@ -7710,29 +7824,36 @@ void MainState::BuildSandboxHelpGUI()
     m_sandboxHelpScreen->SetLayout(20, 30, 600, 300, g_DrawScale, Gui::GUIP_USE_XY);
     m_sandboxHelpScreen->AddOctagonBox(GUI_DEMO_HELP_PANEL, 0, 0, 600, 300, g_Borders);
 
-    m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(), "Welcome to Ultima VII Revisited Sandbox Mode!", 320, 12, 0, 0,
+    m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(),
+                              Localization::GetUiText("Welcome to Ultima VII Revisited Sandbox Mode!"), 300, 10, 0, 0,
                               Color{255, 255, 255, 255}, GuiTextArea::CENTERED, 0, 1, true);
 
 	int idOffset = 1;
-	int textY = 22;
+	int textY = 26;
 
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "In sandbox mode, you can pick the game apart and see how it works behind the scenes.", 10, textY,
-	                           0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(),
+	                           Localization::GetUiText("HELP_SANDBOX_INTRO1",
+	                           "In sandbox mode, you can pick the game apart and see how it works behind the scenes."),
+	                           12, textY, 0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 	textY += 16;
 
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "Click anywhere on the minimap to go there.\nTry out the debug menu on the right to turn NPC schedules on/off,\nfind specific NPCs and rename scripts.", 10, textY,
-									0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(),
+									Localization::GetUiText("HELP_SANDBOX_INTRO2",
+									"Click anywhere on the minimap to go there.\nTry out the debug menu on the right to turn NPC schedules on/off,\nfind specific NPCs and rename scripts."),
+									12, textY, 0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
-	textY += 48;
+	textY += 46;
 
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF2 - Drop a test firework (goes off in 3 seconds)\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
-								0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(),
+								Localization::GetUiText("HELP_SANDBOX_KEYS",
+								"F1 - Shape Editor\nF2 - Drop a test firework (goes off in 3 seconds)\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder"),
+								12, textY, 0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 
     // Back button at bottom center
-	 m_sandboxHelpScreen->AddStretchButtonCentered(GUI_SANDBOX_HELP_BACK, 280,
-	 	 "Back to Game",
+	 m_sandboxHelpScreen->AddStretchButtonCentered(GUI_SANDBOX_HELP_BACK, 276,
+	 	 Localization::GetUiText("Back to Game"),
 	 	 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	 	 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 

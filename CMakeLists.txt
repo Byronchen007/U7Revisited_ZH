@@ -28,6 +28,8 @@ if(MSVC)
     add_compile_options(/wd4305)
     # Suppress CRT security warnings for standard C functions
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+    # 啟用 UTF-8 原始碼與執行字元集，正確處理中文字串常值
+    add_compile_options(/utf-8)
     # Declare C++17 for CPP source files
     add_compile_options(/std:c++17)
     # Warning level 3
@@ -186,8 +188,11 @@ set(SOURCES
     Source/Geist/GuiManager.cpp
     Source/Geist/InputSystem.cpp
     Source/Geist/IO.cpp
+    Source/Geist/Localization.cpp
     Source/Geist/Logging.cpp
     Source/Geist/ParticleSystem.cpp
+    Source/Geist/PixelUpscaler.cpp
+    Source/Geist/RealisticMaterials.cpp
     Source/Geist/Primitives.cpp
     Source/Geist/RaylibModel.cpp
     Source/Geist/ResourceManager.cpp
@@ -327,6 +332,45 @@ endif()
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT U7Revisited)
 
 # ============================================================================
+# 巨蛇之島獨立執行檔目標 (SIRevisited)
+# ============================================================================
+add_executable(SIRevisited WIN32
+    ${SOURCES}
+    $<$<PLATFORM_ID:Windows>:Source/u7revisited.rc>
+)
+
+target_compile_definitions(SIRevisited PRIVATE
+    SERPENT_ISLE_MODE
+    $<$<CONFIG:Debug>:DEBUG_MODE>
+    $<$<CONFIG:Release>:RELEASE_MODE>
+)
+
+target_link_libraries(SIRevisited PRIVATE
+    raylib
+    lua
+)
+
+target_include_directories(SIRevisited PRIVATE
+    ${RAYLIB_EXTERNAL_INCLUDE}
+)
+
+if(WIN32)
+    target_link_libraries(SIRevisited PRIVATE winmm)
+    set_target_properties(SIRevisited PROPERTIES
+        LINK_FLAGS "/ENTRY:mainCRTStartup"
+        OUTPUT_NAME "SIRevisited"
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Redist"
+    )
+    add_custom_command(TARGET SIRevisited POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_SOURCE_DIR}/Redist"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:SIRevisited>
+            "${CMAKE_CURRENT_SOURCE_DIR}/Redist/SIRevisited.exe"
+        COMMENT "Copying $<TARGET_FILE_NAME:SIRevisited> into Redist/"
+    )
+endif()
+
+# ============================================================================
 # Script Test Executable
 # ============================================================================
 # Use all main sources except Main.cpp (which has the game's main() function)
@@ -455,6 +499,59 @@ if(WIN32)
 endif()
 add_test(NAME SaveTests COMMAND SaveTests)
 
+# 本地化與中文字型／換行／腳本測試
+add_executable(LocalizationTests
+    Tests/LocalizationTests.cpp
+    Source/Geist/Localization.cpp
+    Source/Geist/Logging.cpp
+)
+target_include_directories(LocalizationTests PRIVATE
+    Source
+    Source/Geist
+    ThirdParty/nlohmann
+    ThirdParty/lua/src
+    ${RAYLIB_INCLUDE_DIR}
+    ${RAYLIB_EXTERNAL_INCLUDE}
+)
+target_link_libraries(LocalizationTests PRIVATE
+    lua
+    raylib
+)
+if(WIN32)
+    target_link_libraries(LocalizationTests PRIVATE winmm)
+elseif(UNIX AND NOT APPLE)
+    target_link_libraries(LocalizationTests PRIVATE m ${CMAKE_DL_LIBS})
+endif()
+add_test(
+    NAME LocalizationTests
+    COMMAND LocalizationTests
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Redist"
+)
+
+add_executable(PixelUpscalerTests
+    Tests/PixelUpscalerTests.cpp
+    Source/Geist/PixelUpscaler.cpp
+    Source/Geist/RealisticMaterials.cpp
+)
+target_include_directories(PixelUpscalerTests PRIVATE
+    Source
+    Source/Geist
+    ${RAYLIB_INCLUDE_DIR}
+    ${RAYLIB_EXTERNAL_INCLUDE}
+)
+target_link_libraries(PixelUpscalerTests PRIVATE
+    raylib
+)
+if(WIN32)
+    target_link_libraries(PixelUpscalerTests PRIVATE winmm)
+elseif(UNIX AND NOT APPLE)
+    target_link_libraries(PixelUpscalerTests PRIVATE m ${CMAKE_DL_LIBS})
+endif()
+add_test(
+    NAME PixelUpscalerTests
+    COMMAND PixelUpscalerTests
+)
+
 # ============================================================================
 # Ghost GUI Editor (Standalone Tool)
 # ============================================================================
@@ -476,7 +573,10 @@ set(GHOST_GEIST_SOURCES
     Source/Geist/GuiElements.cpp
     Source/Geist/InputSystem.cpp
     Source/Geist/IO.cpp
+    Source/Geist/Localization.cpp
     Source/Geist/Logging.cpp
+    Source/Geist/PixelUpscaler.cpp
+    Source/Geist/RealisticMaterials.cpp
     Source/Geist/Primitives.cpp
     Source/Geist/RaylibModel.cpp
     Source/Geist/ResourceManager.cpp

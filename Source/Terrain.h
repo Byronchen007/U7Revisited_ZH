@@ -8,9 +8,8 @@
 #include <cstdint>
 
 // Visible ground patch size in world tiles (centered on camera).
-// Third-person stays at 100; first-person uses 256 (±128) to match
-// g_firstPersonDrawRange. Arrays/RT are sized to the max.
-constexpr int kTerrainPatchThirdPerson = 100;
+// 擴大第三人稱地表 Patch 至 160x160，完整覆蓋 camera_far_limit=64 的寬螢幕斜角遠景，消除四周純黑邊界。
+constexpr int kTerrainPatchThirdPerson = 160;
 constexpr int kTerrainPatchFirstPerson = 256;
 constexpr int kTerrainPatchMax = kTerrainPatchFirstPerson;
 
@@ -39,6 +38,8 @@ public:
 	// m_cellLighting as a patch x patch texture (point sampled), so ground flats
 	// can light each pixel by the tile under it, the way the ground RT does.
 	Texture2D m_lightTexture{};
+	Texture2D m_materialMaskTexture{};
+	std::vector<Color> m_materialMaskPixels;
 
 	Model m_cellModel{};
 	Mesh m_cellMesh{};
@@ -48,9 +49,11 @@ public:
 
 	// Full terrain atlas kept on CPU so palette-cycling water pixels can be recolored.
 	Image m_terrainColorImage = { 0 };
+	Image m_terrainUpscaledImage = { 0 };
 	Image m_terrainIndexImage = { 0 };
 	bool m_terrainHasPaletteAnim = false;
 	int m_lastTerrainPaletteStep = -1;
+	int m_terrainAtlasScale = 1;
 
 	Terrain();
 	virtual ~Terrain();

@@ -4,6 +4,7 @@
 #include "LoadSaveState.h"
 #include "Geist/Config.h"
 #include "Geist/Globals.h"
+#include "Geist/Localization.h"
 #include "Geist/ResourceManager.h"
 #include "Geist/Logging.h"
 #include "Geist/StateMachine.h"
@@ -63,7 +64,7 @@ void LoadSaveState::OnEnter()
 				}
 				else
 				{
-					element->m_String = "empty";
+					element->m_String = Localization::GetUiText("empty");
 					m_saveNames[i] = "";
 				}
 			}
@@ -198,8 +199,12 @@ void LoadSaveState::Update()
 		auto element = m_gui.GetElement(m_slotIds[m_selectedSlot]);
 		if (element)
 		{
-			// Clear slot text if it's exactly "empt"
-			if (element->m_String == "empt")
+			const std::string emptyLabel = Localization::GetUiText("empty");
+			// 偵測空欄位佔位文字被編輯／退格時，自動清除預設「empty」或「（空）」字樣
+			if (element->m_String == "empt" ||
+				(m_saveNames[m_selectedSlot] == emptyLabel && element->m_String != emptyLabel &&
+				 element->m_String.size() < emptyLabel.size() &&
+				 emptyLabel.rfind(element->m_String, 0) == 0))
 			{
 				element->m_String = "";
 			}
@@ -228,10 +233,11 @@ void LoadSaveState::Update()
 			std::string saveName = element->m_String;
 
 			// Validate save name
-			if (saveName.empty() || saveName == "empty")
+			const std::string emptyLabel = Localization::GetUiText("empty");
+			if (saveName.empty() || saveName == "empty" || saveName == emptyLabel)
 			{
 				Log("LoadSaveState::Update - ERROR: Save name is empty");
-				AddConsoleString("Please enter a save name", RED);
+				AddConsoleString(Localization::GetUiText("Please enter a save name"), RED);
 				return;
 			}
 
@@ -293,7 +299,7 @@ void LoadSaveState::Update()
 		if (!GameSerializer::DoesSaveExist(m_selectedSlot))
 		{
 			Log("LoadSaveState::Update - ERROR: No save file in slot " + std::to_string(m_selectedSlot));
-			AddConsoleString("No save file in this slot", RED);
+			AddConsoleString(Localization::GetUiText("No save file in this slot"), RED);
 			return;
 		}
 
@@ -302,7 +308,7 @@ void LoadSaveState::Update()
 
 		// The load and world rebuild run inside this update, so paint before
 		// they start. RebuildWorldFromLoadedData keeps the wash moving.
-		PresentBusyFrame("Loading save...");
+		PresentBusyFrame(Localization::GetUiText("Loading save..."));
 
 		// Attempt to load game. Timers do not run down while it loads.
 		SpellClockHold holdTimers;
@@ -323,15 +329,15 @@ void LoadSaveState::Update()
 			// Show success message AFTER PopState (MainState::OnEnter clears console)
 			std::string saveName = m_saveNames[m_selectedSlot];
 			if (saveName.empty())
-				saveName = "slot " + std::to_string(m_selectedSlot);
-			AddConsoleString("Loaded '" + saveName + "'", GREEN);
+				saveName = Localization::GetUiText("slot ") + std::to_string(m_selectedSlot);
+			AddConsoleString(Localization::GetUiText("Loaded '") + saveName + (Localization::IsLocalized() ? "」" : "'"), GREEN);
 		}
 		else
 		{
 			EndBusyFrame();
 			std::string error = GameSerializer::GetLastError();
 			Log("LoadSaveState::Update - ERROR: Failed to load game - " + error);
-			AddConsoleString("Load failed: " + error, RED);
+			AddConsoleString(Localization::GetUiText("Load failed: ") + error, RED);
 		}
 	}
 
@@ -407,7 +413,8 @@ void LoadSaveState::UpdateButtonVisibility()
 	}
 
 	// Check if slot text is valid (not empty and not "empty")
-	bool isValidText = !currentText.empty() && currentText != "empty";
+	const std::string emptyLabel = Localization::GetUiText("empty");
+	bool isValidText = !currentText.empty() && currentText != "empty" && currentText != emptyLabel;
 
 	// SAVE button: visible only if text is valid
 	if (m_saveButtonId != -1)
@@ -443,13 +450,13 @@ void LoadSaveState::PerformSave(int slotNumber, const std::string& saveName)
 	if (GameSerializer::SaveGame(slotNumber, saveName))
 	{
 		Log("LoadSaveState::PerformSave - Game saved successfully to slot " + std::to_string(slotNumber));
-		AddConsoleString("Game saved as '" + saveName + "'", GREEN);
+		AddConsoleString(Localization::GetUiText("Game saved as '") + saveName + (Localization::IsLocalized() ? "」" : "'"), GREEN);
 		g_StateMachine->PopState();
 	}
 	else
 	{
 		std::string error = GameSerializer::GetLastError();
 		Log("LoadSaveState::PerformSave - ERROR: Failed to save game - " + error);
-		AddConsoleString("Save failed: " + error, RED);
+		AddConsoleString(Localization::GetUiText("Save failed: ") + error, RED);
 	}
 }

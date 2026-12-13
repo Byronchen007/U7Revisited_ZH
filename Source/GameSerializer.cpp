@@ -347,13 +347,13 @@ std::string GameSerializer::SanitizeSaveName(const std::string& name)
 std::string GameSerializer::BuildSaveFilePath(int slotNumber, const std::string& saveName)
 {
 	std::string sanitizedName = SanitizeSaveName(saveName);
-	return "Saves/" + std::to_string(slotNumber) + "_" + sanitizedName + ".json";
+	return GetSavesDirectory() + "/" + std::to_string(slotNumber) + "_" + sanitizedName + ".json";
 }
 
 std::string GameSerializer::GetSaveFilePath(int slotNumber)
 {
 	// Scan directory for file matching "{slot}_*.json" pattern
-	std::string saveDir = "Saves";
+	std::string saveDir = GetSavesDirectory();
 	std::string slotPrefix = std::to_string(slotNumber) + "_";
 
 	try
@@ -508,7 +508,7 @@ bool GameSerializer::SaveGame(int slotNumber, const std::string& saveName)
 	try
 	{
 		// Ensure save directory exists
-		std::string saveDir = "Saves";
+		std::string saveDir = GetSavesDirectory();
 		if (!fs::exists(saveDir))
 		{
 			fs::create_directories(saveDir);
@@ -1621,10 +1621,11 @@ int GameSerializer::RunRoundTripCheck(std::string& outSummary)
 	}
 
 	const int total = (int)(worldDiffs.size() + saveDiffs.size());
-	const std::string reportPath = "Saves/roundtrip_report.txt";
+	const std::string savesDir = GetSavesDirectory();
+	const std::string reportPath = savesDir + "/roundtrip_report.txt";
 	try
 	{
-		fs::create_directories("Saves");
+		fs::create_directories(savesDir);
 		std::ofstream report(reportPath, std::ios::trunc);
 		report << "Save/load round-trip check\n";
 		report << "Values compared: " << before.size() << " (" << before.at("world.objectCount") << " objects)\n";

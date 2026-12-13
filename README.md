@@ -1,4 +1,37 @@
 
+# U7Revisited_ZH — 創世紀 VII 繁體中文高清重製版（Black Gate & Serpent Isle）
+
+本專案為基於 [ViridianGames/U7Revisited](https://github.com/ViridianGames/U7Revisited) 延伸開發之繁體中文與高解析度寫實重製分支，同時支援 **《創世紀 VII：黑月之門》（Black Gate，`U7Revisited.exe`）** 與 **《巨蛇之島》（Serpent Isle，`SIRevisited.exe`）**。
+
+## 主要強化內容
+
+- **繁體中文完整支援**：整合台灣繁體中文介面、物品名詞、法術名稱、翻譯 Lua 對話腳本，以及高解析度無鋸齒字型（`NotoSansTC-SemiBold.ttf`）。
+- **雙作獨立執行目標**：除原本的 `U7Revisited.exe`（BG）外，於 CMake 新增 `SIRevisited`（`SERPENT_ISLE_MODE`），支援載入巨蛇之島地圖、腳本與獨立存檔目錄。
+- **原版圖框高清真人頭像**：
+  - **Black Gate（296 張）**：完整保留原版 `FACES.VGA` 裝飾圖框（石柱、樹藤、鐘乳石、金框等），內部嵌合 6× 高清寫實真人頭像；於 [DrawRealisticPortraitNative](Source/U7Globals.cpp) 採等比例完整容納（Contain-Fit）防止裁切邊框。
+  - **Serpent Isle（178 張）**：對應蛇島全角色高清真人頭像（含雙主角性別與夥伴幀號修正）。
+- **原版外框高清真人紙牌人像（Paperdolls）**：
+  - BG（11 位）與 SI（5 位）裝備欄紙牌人像保留原版外框、左右小耳紋理、`CARRYING / STONES` 字樣與淡紫藍裝備槽引導線，並透過 `g_guiRenderTarget` 原版輪廓精準挖洞結合原生螢幕解析度渲染，確保裝備圖示、發光特效、按鈕與多視窗遮擋層級正確。
+- **寫實 3D 角色與 PBR 材質**：包含 BG（200 張）與 SI（302 張）寫實 3D 人物貼圖及寫實 PBR 著色器。
+
+> **重要安裝提醒**：本倉庫基於版權規範**不包含**原版商業遊戲資料檔。建置或遊玩前，請自行準備正版 DOS／GOG 版遊戲檔案並複製至：
+> - 黑月之門（BG）：`Redist/Data/U7/`（須含 `STATIC/` 等完整資料夾）
+> - 巨蛇之島（SI）：`Redist/Data/SI/`（須含 `STATIC/` 等完整資料夾）
+
+## 參考來源與致謝（References & Credits）
+
+本專案開發與在地化過程中參考及整合了工作目錄（`D:\github_games\`）下所有相關開源專案與上游來源：
+
+| 專案名稱 | GitHub 來源 URL | 參考版本（Branch / Commit） | 參考與整合說明 |
+|---|---|---|---|
+| **U7Revisited**（上游引擎本體） | https://github.com/ViridianGames/U7Revisited | `master @ 551aa27a` | 原版 3D 重製引擎主體架構與原始碼（ViridianGames） |
+| **Ultima7-BG-zh-TW** | https://github.com/pmanyeh/Ultima7-BG-zh-TW | `main @ afdc217` | 黑月之門（BG）繁體中文介面、名詞與對話翻譯參考源（pmanyeh） |
+| **Ultima7-SI-zh-TW** | https://github.com/pmanyeh/Ultima7-SI-zh-TW | `main @ 4fb85cf` | 巨蛇之島（SI）繁體中文介面、劇本與翻譯對照參考源（pmanyeh） |
+| **Exult-for-zh** | https://github.com/pmanyeh/Exult-for-zh | `main @ 0e1b285a5` | Exult 繁體中文化字型渲染、編碼與控制符處理參考源（pmanyeh） |
+| **Worlds-of-Ultima-for-zh** | https://github.com/pmanyeh/Worlds-of-Ultima-for-zh | `master @ bf8816a` | 同工作區 Ultima 系列繁體中文化翻譯術語與在地化專案參考（pmanyeh） |
+
+---
+
 # Ultima VII: Revisited
 
 Welcome to Ultima VII: Revisited, my attempt to write a replacement engine for Ultima VII: The Black Gate.

@@ -237,11 +237,9 @@ void ScriptingSystem::LoadScript(const std::string& path)
 {
     // (unchanged)
     std::string func_name;
-#if defined(_WINDOWS) || defined(_WIN32)
-    func_name = path.substr(path.find_last_of('\\') + 1);
-#else
-    func_name = path.substr(path.find_last_of('/') + 1);
-#endif
+    // 同時支援正斜線與反斜線分隔符，確保本地化覆蓋路徑能正確提取函數名稱
+    const size_t lastSlash = path.find_last_of("/\\");
+    func_name = (lastSlash == std::string::npos) ? path : path.substr(lastSlash + 1);
     func_name = func_name.substr(0, func_name.find_last_of('.'));
     if (func_name == "func_0884")
     {

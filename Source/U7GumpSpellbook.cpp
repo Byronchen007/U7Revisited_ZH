@@ -12,6 +12,7 @@
 #include "Geist/InputSystem.h"
 #include "Geist/ResourceManager.h"
 #include "Geist/Logging.h"
+#include "Geist/Localization.h"
 #include "Geist/ScriptingSystem.h"
 #include "U7Globals.h"
 #include "U7Object.h"
@@ -321,16 +322,16 @@ std::string GumpSpellbook::GetCircleName(int circle)
 {
 	switch (circle)
 	{
-	case 0: return "Linear";
-	case 1: return "First";
-	case 2: return "Second";
-	case 3: return "Third";
-	case 4: return "Fourth";
-	case 5: return "Fifth";
-	case 6: return "Sixth";
-	case 7: return "Seventh";
-	case 8: return "Eighth";
-	default: return "Unknown";
+	case 0: return Localization::GetUiText("Linear");
+	case 1: return Localization::GetUiText("First");
+	case 2: return Localization::GetUiText("Second");
+	case 3: return Localization::GetUiText("Third");
+	case 4: return Localization::GetUiText("Fourth");
+	case 5: return Localization::GetUiText("Fifth");
+	case 6: return Localization::GetUiText("Sixth");
+	case 7: return Localization::GetUiText("Seventh");
+	case 8: return Localization::GetUiText("Eighth");
+	default: return Localization::GetUiText("Unknown");
 	}
 }
 
@@ -555,27 +556,27 @@ bool GumpSpellbook::RunSpellCast(int spellId, U7Object* caster, int forcedTarget
 	const std::string scriptName = helper.FindSpellScriptName(spell->scriptId);
 	if (scriptName.empty())
 	{
-		AddConsoleString("Can't cast " + spell->name + ": Spell script missing", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spell->name + Localization::GetUiText(": Spell script missing"), RED);
 		return false;
 	}
 
 	const int manaCost = spell->circle;
 	if (caster->m_mana < manaCost)
 	{
-		AddConsoleString("Can't cast " + spell->name + ": Not enough mana", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spell->name + Localization::GetUiText(": Not enough mana"), RED);
 		return false;
 	}
 
 	std::string missingReagent;
 	if (!helper.HasReagents(spellId, &missingReagent))
 	{
-		AddConsoleString("Can't cast " + spell->name + ": Missing reagent " + missingReagent, RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spell->name + Localization::GetUiText(": Missing reagent ") + Localization::GetReagentName(missingReagent), RED);
 		return false;
 	}
 
 	if (!helper.ConsumeReagents(spellId))
 	{
-		AddConsoleString("Can't cast " + spell->name + ": Missing reagent", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spell->name + Localization::GetUiText(": Missing reagent"), RED);
 		return false;
 	}
 
@@ -620,7 +621,7 @@ void GumpSpellbook::CastSpell(int spellId)
 	SpellData* spell = GetSpellData(spellId);
 	if (!spell)
 	{
-		AddConsoleString("Can't cast spell: Unknown spell", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast spell: Unknown spell"), RED);
 		return;
 	}
 
@@ -628,14 +629,14 @@ void GumpSpellbook::CastSpell(int spellId)
 
 	if (!IsSpellLearned(spellId))
 	{
-		AddConsoleString("Can't cast " + spellName + ": Spell not learned", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spellName + Localization::GetUiText(": Spell not learned"), RED);
 		return;
 	}
 
 	U7Object* caster = GetCasterObject();
 	if (!caster)
 	{
-		AddConsoleString("Can't cast " + spellName + ": No caster", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spellName + Localization::GetUiText(": No caster"), RED);
 		return;
 	}
 
@@ -643,21 +644,21 @@ void GumpSpellbook::CastSpell(int spellId)
 	const int manaCost = spell->circle;
 	if (caster->m_mana < manaCost)
 	{
-		AddConsoleString("Can't cast " + spellName + ": Not enough mana", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spellName + Localization::GetUiText(": Not enough mana"), RED);
 		return;
 	}
 
 	std::string missingReagent;
 	if (!HasReagents(spellId, &missingReagent))
 	{
-		AddConsoleString("Can't cast " + spellName + ": Missing reagent " + missingReagent, RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spellName + Localization::GetUiText(": Missing reagent ") + Localization::GetReagentName(missingReagent), RED);
 		return;
 	}
 
 	const std::string scriptName = FindSpellScriptName(spell->scriptId);
 	if (scriptName.empty() || !g_ScriptingSystem)
 	{
-		AddConsoleString("Can't cast " + spellName + ": Spell script missing", RED);
+		AddConsoleString(Localization::GetUiText("Can't cast ") + spellName + Localization::GetUiText(": Spell script missing"), RED);
 		return;
 	}
 
@@ -1118,7 +1119,7 @@ void GumpSpellbook::ApplyDisplayScale(float scale)
 	// Reload circle/level labels at 2x font size so text matches the larger book
 	const int scaledFontSize = int(kDesignFontSize * scale);
 	const char* fontPath = "Data/Fonts/babyblocks.ttf";
-	auto scaledFont = std::make_shared<Font>(LoadFontEx(fontPath, scaledFontSize, 0, 0));
+	auto scaledFont = Localization::LoadLocalizedFontShared(fontPath, scaledFontSize, 12);
 	m_loadedFonts.push_back(scaledFont);
 
 	auto assignScaledFont = [&](int elementId) {

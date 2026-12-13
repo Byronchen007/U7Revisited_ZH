@@ -1,5 +1,6 @@
 #include "NpcAnimation.h"
 #include "U7Globals.h"
+#include "Geist/PixelUpscaler.h"
 #include "Geist/ResourceManager.h"
 
 #include <string>
@@ -65,8 +66,23 @@ namespace
 
 		Image image = ImageCopy(g_shapeTable[shapenum][sourceFrame].m_texture->m_Image);
 		ImageFlipHorizontal(&image);
+		if (PixelUpscaler::GetScale() > 1 && image.width > 1 && image.height > 1)
+		{
+			Image upscaled = PixelUpscaler::UpscaleRgba(image, PixelUpscaler::GetScale());
+			if (upscaled.data != nullptr)
+			{
+				UnloadImage(image);
+				image = upscaled;
+			}
+		}
 		g_ResourceManager->AddTexture(image, cacheName);
-		return g_ResourceManager->GetTexture(cacheName);
+		Texture* outTex = g_ResourceManager->GetTexture(cacheName);
+		if (outTex && PixelUpscaler::GetScale() > 1 && image.width > 1 && image.height > 1)
+		{
+			SetTextureFilter(*outTex, TEXTURE_FILTER_BILINEAR);
+			SetTextureWrap(*outTex, TEXTURE_WRAP_CLAMP);
+		}
+		return outTex;
 	}
 
 	const vector<int>& PosesForAction(NpcAnimAction action)

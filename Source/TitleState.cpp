@@ -18,6 +18,7 @@
 #include "LoadSaveState.h"
 #include "Logging.h"
 #include "SoundSystem.h"
+#include "Geist/Localization.h"
 
 using namespace std;
 
@@ -34,7 +35,15 @@ void TitleState::Init(const string& configfile)
 {
 	CreateTitleGUI();
 	CreateCreditsGUI();
-	m_title = g_ResourceManager->GetTexture("Images/title.png");
+	// 巨蛇之島模式優先載入原版擷取之 title_si.png，缺檔時才退回預設 title.png
+	if (IsSerpentIsleMode() && FileExists("Images/title_si.png"))
+	{
+		m_title = g_ResourceManager->GetTexture("Images/title_si.png");
+	}
+	else
+	{
+		m_title = g_ResourceManager->GetTexture("Images/title.png");
+	}
 	m_mouseMoved = false;
 }
 
@@ -194,9 +203,37 @@ void TitleState::Draw()
 
 	//DrawTexture(*m_title, 0, 0, WHITE);
 
+	// 巨蛇之島標題畫面右上/左上加一層柔和深黑暗底，讓原版金色雕文標題更立體醒目
+	if (IsSerpentIsleMode())
+	{
+		DrawRectangleRounded({ g_DrawScale * 1.0f, g_DrawScale * 0.5f, float(m_title->width * g_DrawScale * .5f) + g_DrawScale * 2.0f, float(m_title->height * g_DrawScale * .5f) + g_DrawScale * 1.5f }, 0.15f, 16, { 0, 0, 0, 140 });
+	}
 	DrawTexturePro(*m_title, Rectangle{0, 0, float(m_title->width), float(m_title->height)}, Rectangle{
 		               g_DrawScale * 1.5f, g_DrawScale, float(m_title->width * g_DrawScale * .5f), float(m_title->height * g_DrawScale * .5f)
 	               }, {0, 0}, 0, WHITE);
+
+	// 於原生解析度覆蓋繪製新遊戲選角畫面的男女主角真人頭像與金色選取框（SI 亦從 Data/Portraits_SI 載入對應頭像；
+	// 注意 SI 的 face_0_0 為女性、face_0_1 為男性，與 TitleState 左男/右女按鈕對應）
+	if (m_mouseMoved && m_MaleFemaleGui != nullptr && m_MaleFemaleGui->m_Active)
+	{
+		Texture* maleHd = IsSerpentIsleMode() ? GetRealisticPortraitTexture(0, 1) : GetRealisticPortraitTexture(0, 0);
+		Texture* femaleHd = IsSerpentIsleMode() ? GetRealisticPortraitTexture(0, 0) : GetRealisticPortraitTexture(0, 1);
+		if (maleHd != nullptr)
+		{
+			DrawRealisticPortraitNative(maleHd, {270.f, 106.f, 40.f, 50.f});
+		}
+		if (femaleHd != nullptr)
+		{
+			DrawRealisticPortraitNative(femaleHd, {330.f, 106.f, 40.f, 50.f});
+		}
+		if (maleHd != nullptr || femaleHd != nullptr)
+		{
+			const Rectangle selRect = g_Player->GetIsMale()
+				? Rectangle{270.f * g_DrawScale, 106.f * g_DrawScale, 40.f * g_DrawScale, 50.f * g_DrawScale}
+				: Rectangle{330.f * g_DrawScale, 106.f * g_DrawScale, 40.f * g_DrawScale, 50.f * g_DrawScale};
+			DrawRectangleRoundedLines(selRect, .25f, 100, 2.0f * g_DrawScale, GOLD);
+		}
+	}
 
 	if (m_mouseMoved)
 	{
@@ -230,19 +267,19 @@ void TitleState::CreateTitleGUI()
 	// One and a half normal steps between menu groups, the footer, and the social icons.
 	int ybreak = (yoffset * 3) / 2;
 
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_START_TRINSIC_DEMO, y, "Start New Game",
+	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_START_TRINSIC_DEMO, y, Localization::GetUiText("Start New Game"),
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
 	y += yoffset;
 
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_LOAD_TRINSIC_DEMO, y, "Load Game",
+	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_LOAD_TRINSIC_DEMO, y, Localization::GetUiText("Load Game"),
 									 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 									 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
 	y += ybreak;
 
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_SINGLE_PLAYER, y, "Sandbox Mode",
+	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_SINGLE_PLAYER, y, Localization::GetUiText("Sandbox Mode"),
 												 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 												 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
@@ -253,7 +290,7 @@ void TitleState::CreateTitleGUI()
 	//                                      g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
 	y += yoffset;
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_PATREON_VILLAGE, y, "Watch The Patreon Parade!",
+	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_PATREON_VILLAGE, y, Localization::GetUiText("Watch The Patreon Parade!"),
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
@@ -261,25 +298,28 @@ void TitleState::CreateTitleGUI()
 
 	auto stretchWidth = [](const char* label) -> int
 	{
-		const float textWidth = float(MeasureText(label, g_SmallFont->baseSize));
+		const float textWidth = MeasureTextEx(*g_SmallFont, label, float(g_SmallFont->baseSize), 1).x;
 		return int(g_ActiveButtonL->m_sourceRect.width + textWidth + g_ActiveButtonR->m_sourceRect.width);
 	};
-	const int creditsW = stretchWidth("Credits");
-	const int optionsW = stretchWidth("Options");
-	const int quitW = stretchWidth("Quit");
+	const std::string creditsText = Localization::GetUiText("Credits");
+	const std::string optionsText = Localization::GetUiText("Options");
+	const std::string quitText = Localization::GetUiText("Quit");
+	const int creditsW = stretchWidth(creditsText.c_str());
+	const int optionsW = stretchWidth(optionsText.c_str());
+	const int quitW = stretchWidth(quitText.c_str());
 	const int footerGap = 8;
 	const int footerW = creditsW + optionsW + quitW + footerGap * 2;
 	int footerX = int((g_Engine->m_RenderWidth - footerW) / 2.0f);
 
-	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_CREDITS, footerX, y, creditsW, "Credits",
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_CREDITS, footerX, y, creditsW, creditsText,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 	footerX += creditsW + footerGap;
-	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_OPTIONS, footerX, y, optionsW, "Options",
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_OPTIONS, footerX, y, optionsW, optionsText,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 	footerX += optionsW + footerGap;
-	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_QUIT, footerX, y, quitW, "Quit",
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_QUIT, footerX, y, quitW, quitText,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
@@ -317,7 +357,7 @@ void TitleState::CreateCreditsGUI()
     m_CreditsGui->SetLayout(90, 75, 420, 250, g_DrawScale, Gui::GUIP_USE_XY);
     m_CreditsGui->AddOctagonBox(GUI_CREDITS_PANEL, 0, 0, 420, 250, g_Borders);
 
-    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE, g_SmallFont.get(), "CREDITS!", 210, 12, 0, 0,
+    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE, g_SmallFont.get(), Localization::GetUiText("CREDITS!"), 210, 12, 0, 0,
                               Color{255, 255, 255, 255}, GuiTextArea::CENTERED, 0, 1, true);
 
     int idOffset = 1;
@@ -325,7 +365,7 @@ void TitleState::CreateCreditsGUI()
 
     // ==================== ArtMages! (Centered under title) ====================
     int artY = 48;
-    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), "ArtMages!", 210, artY,
+    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), Localization::GetUiText("ArtMages!"), 210, artY,
                               0, 0, RED, GuiTextArea::CENTERED, 0, 1, true);
 
     const std::vector<std::string> artmages = {
@@ -343,7 +383,7 @@ void TitleState::CreateCreditsGUI()
 
     // ==================== CodeTinkers (Left Column) ====================
     int leftY = 48;
-    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), "CodeTinkers!", 110, leftY,
+    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), Localization::GetUiText("CodeTinkers!"), 110, leftY,
                               0, 0, BLUE, GuiTextArea::CENTERED, 0, 1, true);
 
     const std::vector<std::string> codetinkers = {
@@ -360,7 +400,7 @@ void TitleState::CreateCreditsGUI()
 
     // ==================== Special Thanks (Right Column) ====================
     int rightY = 48;
-    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), "Special Thanks!", 310, rightY,
+    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), Localization::GetUiText("Special Thanks!"), 310, rightY,
                               0, 0, YELLOW, GuiTextArea::CENTERED, 0, 1, true);
 
     const std::vector<std::string> specialThanks = {
@@ -377,7 +417,7 @@ void TitleState::CreateCreditsGUI()
 
     // ==================== Ko-Fi Buyers (Under Special Thanks) ====================
     rightY += lineSpacing * 1.2f;   // Small gap
-    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), "Ko-Fi Buyers!", 310, rightY,
+    m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE + idOffset++, g_SmallFont.get(), Localization::GetUiText("Ko-Fi Buyers!"), 310, rightY,
                               0, 0, WHITE, GuiTextArea::CENTERED, 0, 1, true);
 
     rightY += lineSpacing;
@@ -630,7 +670,14 @@ void TitleState::TestUpdate()
 
 void TitleState::TestDraw()
 {
-	DrawTexture(g_shapeTable[150][0].m_texture->m_Texture, 0, 0, WHITE);
+	Texture2D& tex = g_shapeTable[150][0].m_texture->m_Texture;
+	DrawTexturePro(
+		tex,
+		Rectangle{ 0, 0, static_cast<float>(tex.width), static_cast<float>(tex.height) },
+		Rectangle{ 0, 0, static_cast<float>(g_shapeTable[150][0].m_texture->width), static_cast<float>(g_shapeTable[150][0].m_texture->height) },
+		Vector2{ 0, 0 },
+		0.0f,
+		WHITE);
 }
 
 void TitleState::CreateMaleFemaleGUI()
@@ -650,35 +697,60 @@ void TitleState::CreateMaleFemaleGUI()
 	//DrawTextureEx(*g_ResourceManager->GetTexture("U7FACES" + to_string(m_npcId) + to_string(m_npcFrame)), {4, 10}, 0, 2,
 //				  WHITE);
 
-	Texture* maleAvatar = g_ResourceManager->GetTexture("U7FACES00");
+	Texture* maleHd = IsSerpentIsleMode() ? GetRealisticPortraitTexture(0, 1) : GetRealisticPortraitTexture(0, 0);
+	if (maleHd != nullptr && g_EmptyTexture != nullptr)
+	{
+		// 有高清真人頭像時以 40x50 透明熱區取代底層超寬原版像素頭像，避免重疊露出邊緣
+		auto emptyMale = make_shared<Sprite>(g_EmptyTexture, 0, 0, 1, 1);
+		if (auto* btn = m_MaleFemaleGui->AddIconButton(GUI_MALEFEMALE_BUTTON_MALE, 270, y, emptyMale))
+		{
+			btn->m_Width = 40;
+			btn->m_Height = 50;
+		}
+	}
+	else
+	{
+		Texture* maleAvatar = g_ResourceManager->GetTexture("U7FACES00");
+		m_MaleFemaleGui->AddIconButton(GUI_MALEFEMALE_BUTTON_MALE, maleAvatar,
+			270, y, 0, 0, maleAvatar->width, maleAvatar->height);
+	}
 
-	m_MaleFemaleGui->AddIconButton(GUI_MALEFEMALE_BUTTON_MALE, maleAvatar,
-		270, y, 0, 0, maleAvatar->width, maleAvatar->height);
-
-	Texture* femaleAvatar = g_ResourceManager->GetTexture("U7FACES01");
-
-	m_MaleFemaleGui->AddIconButton(GUI_MALEFEMALE_BUTTON_FEMALE, femaleAvatar,
-	330, y, 0, 0, femaleAvatar->width, femaleAvatar->height);
+	Texture* femaleHd = IsSerpentIsleMode() ? GetRealisticPortraitTexture(0, 0) : GetRealisticPortraitTexture(0, 1);
+	if (femaleHd != nullptr && g_EmptyTexture != nullptr)
+	{
+		auto emptyFemale = make_shared<Sprite>(g_EmptyTexture, 0, 0, 1, 1);
+		if (auto* btn = m_MaleFemaleGui->AddIconButton(GUI_MALEFEMALE_BUTTON_FEMALE, 330, y, emptyFemale))
+		{
+			btn->m_Width = 40;
+			btn->m_Height = 50;
+		}
+	}
+	else
+	{
+		Texture* femaleAvatar = g_ResourceManager->GetTexture("U7FACES01");
+		m_MaleFemaleGui->AddIconButton(GUI_MALEFEMALE_BUTTON_FEMALE, femaleAvatar,
+			330, y, 0, 0, femaleAvatar->width, femaleAvatar->height);
+	}
 
 	y += yoffset * 2.5;
 
-	m_MaleFemaleGui->AddTextArea(GUI_MALEFEMALE_TEXTAREA_MALE, g_SmallFont.get(), "Male", 280, y, 0, 0);
-	m_MaleFemaleGui->AddTextArea(GUI_MALEFEMALE_TEXTAREA_FEMALE, g_SmallFont.get(), "Female", 336, y, 0, 0);
+	m_MaleFemaleGui->AddTextArea(GUI_MALEFEMALE_TEXTAREA_MALE, g_SmallFont.get(), Localization::GetUiText("Male"), 280, y, 0, 0);
+	m_MaleFemaleGui->AddTextArea(GUI_MALEFEMALE_TEXTAREA_FEMALE, g_SmallFont.get(), Localization::GetUiText("Female"), 336, y, 0, 0);
 
 	y += yoffset;
 
-	m_MaleFemaleGui->AddTextArea(GUI_MALEFEMALE_NAME_TEXT_AREA, g_SmallFont.get(), "Name:", 274, y, 0, 0);
+	m_MaleFemaleGui->AddTextArea(GUI_MALEFEMALE_NAME_TEXT_AREA, g_SmallFont.get(), Localization::GetUiText("Name") + ":", 274, y, 0, 0);
 
 	m_MaleFemaleGui->AddTextInput(GUI_MALEFEMALE_TEXT_INPUT,310, y, 50, g_SmallFont->baseSize,
 		g_SmallFont.get(), "", WHITE, BLACK, BLACK, 0, true);
 
 	y += yoffset;
 
-	m_MaleFemaleGui->AddStretchButton(GUI_MALEFEMALE_BUTTON_BACK, 270, y, 40, "Back",
+	m_MaleFemaleGui->AddStretchButton(GUI_MALEFEMALE_BUTTON_BACK, 270, y, 40, Localization::GetUiText("Back"),
 								 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 								 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
-	m_MaleFemaleGui->AddStretchButton(GUI_MALEFEMALE_BUTTON_START, 330, y, 40,"Start",
+	m_MaleFemaleGui->AddStretchButton(GUI_MALEFEMALE_BUTTON_START, 330, y, 40, Localization::GetUiText("Start"),
 									 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 									 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 

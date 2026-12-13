@@ -18,6 +18,8 @@ if cpp.get_id() == 'msvc'
    add_project_arguments('/wd4244', language: 'cpp')
   # Suppress truncation from 'double' to 'float' warnings (C4305)
   add_project_arguments('/wd4305', language: 'cpp')
+  # 啟用 UTF-8 編碼支援繁體中文字串常值
+  add_project_arguments('/utf-8', language: 'cpp')
   # Declare C++17 for CPP source files
   add_project_arguments('/std:c++17', language: 'cpp')
 elif cpp.get_id() == 'gcc' or cpp.get_id() == 'clang'
@@ -127,8 +129,11 @@ sources = files(
            'Source/Geist/GuiManager.cpp',
            'Source/Geist/InputSystem.cpp',
            'Source/Geist/IO.cpp',
+           'Source/Geist/Localization.cpp',
            'Source/Geist/Logging.cpp',
            'Source/Geist/ParticleSystem.cpp',
+           'Source/Geist/PixelUpscaler.cpp',
+           'Source/Geist/RealisticMaterials.cpp',
            'Source/Geist/Primitives.cpp',
            'Source/Geist/RaylibModel.cpp',
            'Source/Geist/ResourceManager.cpp',
@@ -207,7 +212,10 @@ ghost_geist_sources = files(
            'Source/Geist/GuiElements.cpp',
            'Source/Geist/InputSystem.cpp',
            'Source/Geist/IO.cpp',
+           'Source/Geist/Localization.cpp',
            'Source/Geist/Logging.cpp',
+           'Source/Geist/PixelUpscaler.cpp',
+           'Source/Geist/RealisticMaterials.cpp',
            'Source/Geist/Primitives.cpp',
            'Source/Geist/RaylibModel.cpp',
            'Source/Geist/ResourceManager.cpp',

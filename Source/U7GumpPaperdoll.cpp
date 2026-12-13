@@ -5,6 +5,7 @@
 #include "ShapeData.h"
 #include "Geist/ResourceManager.h"
 #include "Geist/Logging.h"
+#include "Geist/Localization.h"
 #include "Geist/StateMachine.h"
 #include "Geist/Engine.h"
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "InputSystem.h"
+#include "rlgl.h"
 
 namespace
 {
@@ -79,46 +81,69 @@ void GumpPaperdoll::Setup(int npcId)
 	// alternate companion ordering.
 	// 0=Avatar, 1=Iolo, 2=Spark, 3=Shamino, 4=Dupre, 5=Jaana,
 	// 7=Sentri, 8=Julia, 9=Katrina, 10=Tseramed
-	switch (npcId)
+	if (npcId == 0)
 	{
-	case 0:  // Avatar
-		if (g_Player->GetIsMale())
-			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_MALE_AVATAR);
-		else
-			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_FEMALE_AVATAR);
-		break;
-	case 1:  // Iolo
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_IOLO);
-		break;
-	case 2:  // Spark
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_SPARK);
-		break;
-	case 3:  // Shamino
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_SHAMINO);
-		break;
-	case 4:  // Dupre
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_DUPRE);
-		break;
-	case 5:  // Jaana
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_JAANA);
-		break;
-	case 7:  // Sentri
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_SENTRI);
-		break;
-	case 8:  // Julia
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_JULIA);
-		break;
-	case 9:  // Katrina
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_KATRINA);
-		break;
-	case 10: // Tseramed
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_TSERAMED);
-		break;
-	default:
-		// Unknown NPC, default to Iolo paperdoll
-		Log("WARNING: Unknown NPC ID " + std::to_string(npcId) + ", defaulting to Iolo paperdoll");
-		m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_IOLO);
-		break;
+		m_paperdollType = static_cast<int>(g_Player->GetIsMale()
+			? PaperdollType::PAPERDOLL_MALE_AVATAR
+			: PaperdollType::PAPERDOLL_FEMALE_AVATAR);
+	}
+	else if (IsSerpentIsleMode())
+	{
+		// 巨蛇之島夥伴編號為 1=Dupre、2=Shamino、3=Iolo，與黑月之門順序不同
+		switch (npcId)
+		{
+		case 1:
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_DUPRE);
+			break;
+		case 2:
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_SHAMINO);
+			break;
+		case 3:
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_IOLO);
+			break;
+		default:
+			Log("WARNING: Unknown SI NPC ID " + std::to_string(npcId) + ", defaulting to Iolo paperdoll");
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_IOLO);
+			break;
+		}
+	}
+	else
+	{
+		switch (npcId)
+		{
+		case 1:  // Iolo
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_IOLO);
+			break;
+		case 2:  // Spark
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_SPARK);
+			break;
+		case 3:  // Shamino
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_SHAMINO);
+			break;
+		case 4:  // Dupre
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_DUPRE);
+			break;
+		case 5:  // Jaana
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_JAANA);
+			break;
+		case 7:  // Sentri
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_SENTRI);
+			break;
+		case 8:  // Julia
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_JULIA);
+			break;
+		case 9:  // Katrina
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_KATRINA);
+			break;
+		case 10: // Tseramed
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_TSERAMED);
+			break;
+		default:
+			// Unknown NPC, default to Iolo paperdoll
+			Log("WARNING: Unknown NPC ID " + std::to_string(npcId) + ", defaulting to Iolo paperdoll");
+			m_paperdollType = static_cast<int>(PaperdollType::PAPERDOLL_IOLO);
+			break;
+		}
 	}
 
 	// Cache the paperdoll data
@@ -202,6 +227,57 @@ void GumpPaperdoll::ApplyPaperdollSpriteSource()
 			m_data.m_textureSize.y
 		};
 	}
+}
+
+bool GumpPaperdoll::GetPaperdollDrawRect(Rectangle& outLogicalRect) const
+{
+	if (!m_serializer)
+		return false;
+	const int paperdollSpriteID = m_serializer->GetElementID("PAPERDOLL");
+	if (paperdollSpriteID == -1)
+		return false;
+	auto paperdollElem = const_cast<Gui&>(m_gui).GetElement(paperdollSpriteID);
+	if (!paperdollElem || paperdollElem->m_Type != GUI_SPRITE)
+		return false;
+	auto* sprite = static_cast<GuiSprite*>(paperdollElem.get());
+	outLogicalRect = Rectangle{
+		m_gui.m_Pos.x + static_cast<float>(static_cast<int>(sprite->m_Pos.x)),
+		m_gui.m_Pos.y + static_cast<float>(static_cast<int>(sprite->m_Pos.y)),
+		sprite->m_Width * sprite->m_ScaleX,
+		sprite->m_Height * sprite->m_ScaleY
+	};
+	return outLogicalRect.width > 0.0f && outLogicalRect.height > 0.0f;
+}
+
+void GumpPaperdoll::DrawHdBackgroundNative() const
+{
+	if (m_IsDead)
+		return;
+	Texture* hdTex = GetRealisticPaperdollTexture(m_paperdollType);
+	if (!hdTex || hdTex->id == 0)
+		return;
+	Rectangle logicalRect{};
+	if (!GetPaperdollDrawRect(logicalRect))
+		return;
+	const float scaleX = (g_Engine && g_guiRenderTarget.texture.width > 0)
+		? static_cast<float>(g_Engine->m_ScreenWidth) / static_cast<float>(g_guiRenderTarget.texture.width)
+		: g_DrawScale;
+	const float scaleY = (g_Engine && g_guiRenderTarget.texture.height > 0)
+		? static_cast<float>(g_Engine->m_ScreenHeight) / static_cast<float>(g_guiRenderTarget.texture.height)
+		: g_DrawScale;
+	const Rectangle dest = {
+		logicalRect.x * scaleX,
+		logicalRect.y * scaleY,
+		logicalRect.width * scaleX,
+		logicalRect.height * scaleY
+	};
+	const Rectangle src = {
+		0.0f,
+		0.0f,
+		static_cast<float>(hdTex->width),
+		static_cast<float>(hdTex->height)
+	};
+	DrawTexturePro(*hdTex, src, dest, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
 }
 
 void GumpPaperdoll::EnsureGuiLoaded()
@@ -627,7 +703,7 @@ void GumpPaperdoll::Update()
 									if (object->IsLocked())
 									{
 										if (g_mainState)
-											g_mainState->Bark(object, "Locked");
+											g_mainState->Bark(object, Localization::GetUiText("Locked", "Locked"));
 									}
 									else if (g_mainState)
 									{
@@ -724,8 +800,8 @@ void GumpPaperdoll::Update()
 	}
 }
 
-// Helper function to update a sprite's texture and resize it
-static void SetSpriteTexture(GuiSprite* sprite, Texture* texture)
+// Helper function to update a sprite's texture and resize it (目標邏輯尺寸傳入時維持 1x 紙娃娃大小)
+static void SetSpriteTexture(GuiSprite* sprite, Texture* texture, int logicalW = 0, int logicalH = 0)
 {
 	if (!sprite || !sprite->m_Sprite || !texture)
 		return;
@@ -733,10 +809,10 @@ static void SetSpriteTexture(GuiSprite* sprite, Texture* texture)
 	sprite->m_Sprite->m_texture = texture;
 	sprite->m_Sprite->m_sourceRect.x = 0;
 	sprite->m_Sprite->m_sourceRect.y = 0;
-	sprite->m_Sprite->m_sourceRect.width = texture->width;
-	sprite->m_Sprite->m_sourceRect.height = texture->height;
-	sprite->m_Width = texture->width;
-	sprite->m_Height = texture->height;
+	sprite->m_Sprite->m_sourceRect.width = static_cast<float>(texture->width);
+	sprite->m_Sprite->m_sourceRect.height = static_cast<float>(texture->height);
+	sprite->m_Width = static_cast<float>(logicalW > 0 ? logicalW : texture->width);
+	sprite->m_Height = static_cast<float>(logicalH > 0 ? logicalH : texture->height);
 }
 
 void GumpPaperdoll::Draw()
@@ -777,6 +853,14 @@ void GumpPaperdoll::Draw()
 		}
 	}
 
+	struct EquippedIconOverlay
+	{
+		int x = 0;
+		int y = 0;
+		ShapeData* shapeData = nullptr;
+	};
+	std::vector<EquippedIconOverlay> iconOverlays;
+
 	// Update slot sprites to show equipped items
 	auto it = g_NPCData.find(m_npcId);
 	if (it != g_NPCData.end() && it->second)
@@ -797,14 +881,6 @@ void GumpPaperdoll::Draw()
 			Log("Paperdoll Draw - Checking equipment for NPC " + std::to_string(m_npcId));
 			loggedOnce = true;
 		}
-
-		struct EquippedIconOverlay
-		{
-			int x = 0;
-			int y = 0;
-			ShapeData* shapeData = nullptr;
-		};
-		std::vector<EquippedIconOverlay> iconOverlays;
 
 		for (int i = 0; i < static_cast<int>(EquipmentSlot::SLOT_COUNT); i++)
 		{
@@ -831,21 +907,13 @@ void GumpPaperdoll::Draw()
 
 							// Palette-glisten icons (lit torch fire, gems, …) via
 							// DrawInventoryIcon after m_gui.Draw — not VGA frame cycling.
+							float iwF = 0.0f;
+							float ihF = 0.0f;
+							iconSd->GetInventoryIconSize(iwF, ihF);
+							const int iw = static_cast<int>(iwF);
+							const int ih = static_cast<int>(ihF);
 							if (NeedsPaletteIconOverlay(obj, iconSd))
 							{
-								int iw = 0;
-								int ih = 0;
-								if (itemTexture)
-								{
-									iw = itemTexture->width;
-									ih = itemTexture->height;
-								}
-								else if (Texture2D* indexTex = iconSd->GetIndexTexture())
-								{
-									iw = indexTex->width;
-									ih = indexTex->height;
-								}
-
 								// Clear the GuiSprite so DrawInventoryIcon owns the pixels,
 								// but keep the slot's hit box at the item size (Update uses
 								// m_Width/m_Height; sourceRect must match too).
@@ -865,7 +933,7 @@ void GumpPaperdoll::Draw()
 							}
 							else
 							{
-								SetSpriteTexture(slotSprite, itemTexture);
+								SetSpriteTexture(slotSprite, itemTexture, iw, ih);
 							}
 						}
 					}
@@ -878,19 +946,52 @@ void GumpPaperdoll::Draw()
 			}
 		}
 
-		// Draw all GUI elements (including slot sprites)
-		m_gui.Draw();
+	}
 
-		// Lit torch / glisten overlays on top of empty slot sprites.
-		for (const EquippedIconOverlay& overlay : iconOverlays)
+	// 若具備高清真人紙牌貼圖，先隱藏原版背景精靈並在 g_guiRenderTarget 依原版輪廓精準挖洞
+	GuiSprite* paperdollSprite = nullptr;
+	bool prevPaperdollVisible = true;
+	Rectangle hdHoleRect{};
+	Texture* hdTex = GetRealisticPaperdollTexture(m_paperdollType);
+	if (hdTex && m_backgroundTexture && m_serializer && GetPaperdollDrawRect(hdHoleRect))
+	{
+		const int paperdollSpriteID = m_serializer->GetElementID("PAPERDOLL");
+		if (paperdollSpriteID != -1)
 		{
-			if (overlay.shapeData)
-				overlay.shapeData->DrawInventoryIcon(overlay.x, overlay.y);
+			auto elem = m_gui.GetElement(paperdollSpriteID);
+			if (elem && elem->m_Type == GUI_SPRITE)
+			{
+				paperdollSprite = static_cast<GuiSprite*>(elem.get());
+				prevPaperdollVisible = paperdollSprite->m_Visible;
+				paperdollSprite->m_Visible = false;
+
+				// 依 rlgl.h 規範：必須先設定 BlendFactorsSeparate，再呼叫 rlSetBlendMode(BLEND_CUSTOM_SEPARATE) 才會實際送出 glBlendFuncSeparate
+				rlDrawRenderBatchActive();
+				rlSetBlendFactorsSeparate(RL_ZERO, RL_ONE_MINUS_SRC_ALPHA, RL_ZERO, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
+				rlSetBlendMode(BLEND_CUSTOM_SEPARATE);
+				DrawTexturePro(*m_backgroundTexture,
+					Rectangle{ m_data.m_texturePos.x, m_data.m_texturePos.y, m_data.m_textureSize.x, m_data.m_textureSize.y },
+					hdHoleRect, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+				rlDrawRenderBatchActive();
+				rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_MAX);
+				rlSetBlendMode(BLEND_CUSTOM_SEPARATE);
+			}
 		}
 	}
-	else
+
+	// Draw all GUI elements (including slot sprites)
+	m_gui.Draw();
+
+	if (paperdollSprite)
 	{
-		m_gui.Draw();
+		paperdollSprite->m_Visible = prevPaperdollVisible;
+	}
+
+	// Lit torch / glisten overlays on top of empty slot sprites.
+	for (const EquippedIconOverlay& overlay : iconOverlays)
+	{
+		if (overlay.shapeData)
+			overlay.shapeData->DrawInventoryIcon(overlay.x, overlay.y);
 	}
 
 	// Draw weight with babyblocks at its loaded size (black, no outline).
@@ -898,7 +999,11 @@ void GumpPaperdoll::Draw()
 	// digit (Avatar "11/36" hit a .5 offset). Left-align when wider than the box.
 	if (!carryWeightText.empty() && g_guiFont)
 	{
-		SetTextureFilter(g_guiFont->texture, TEXTURE_FILTER_POINT);
+		// 中文雙線性抗鋸齒字型若設為 POINT 過濾會導致筆劃破碎，僅在英文點陣模式下切換
+		if (!Localization::IsLocalized())
+		{
+			SetTextureFilter(g_guiFont->texture, TEXTURE_FILTER_POINT);
+		}
 		const float fontSize = float(g_guiFont->baseSize);
 		const float textWidth = MeasureTextEx(*g_guiFont, carryWeightText.c_str(), fontSize, 1).x;
 		float drawX = m_gui.m_Pos.x + carryX;
@@ -1140,7 +1245,7 @@ bool GumpPaperdoll::HandleDrop(U7Object* object, Vector2 mousePos)
 									if (itemWeight > remainingCapacity)
 									{
 										canCarry = false;
-										AddConsoleString("Too heavy! Cannot carry that much.", RED);
+										AddConsoleString(Localization::GetUiText("Too heavy! Cannot carry that much."), RED);
 										Log("Drop failed: Item weight " + std::to_string(itemWeight) +
 											" exceeds NPC remaining capacity " + std::to_string(remainingCapacity));
 									}
@@ -1258,7 +1363,7 @@ bool GumpPaperdoll::HandleDrop(U7Object* object, Vector2 mousePos)
 				const float remainingCapacity = wearer->GetRemainingCarryCapacity();
 				if (itemWeight > remainingCapacity)
 				{
-					AddConsoleString("Too heavy! Cannot carry that much.", RED);
+					AddConsoleString(Localization::GetUiText("Too heavy! Cannot carry that much."), RED);
 					Log("Equip failed: item weight " + std::to_string(itemWeight) +
 						" exceeds remaining capacity " + std::to_string(remainingCapacity));
 					return false;
@@ -1339,7 +1444,7 @@ bool GumpPaperdoll::HandleDrop(U7Object* object, Vector2 mousePos)
 					if (itemWeight > remainingCapacity)
 					{
 						canCarry = false;
-						AddConsoleString("Too heavy! Cannot carry that much.", RED);
+						AddConsoleString(Localization::GetUiText("Too heavy! Cannot carry that much."), RED);
 						Log("Drop failed: Item weight " + std::to_string(itemWeight) +
 							" exceeds NPC remaining capacity " + std::to_string(remainingCapacity));
 						return false;

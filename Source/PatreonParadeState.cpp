@@ -1,5 +1,6 @@
 #include "Geist/Globals.h"
 #include "Geist/Engine.h"
+#include "Geist/Localization.h"
 #include "Geist/StateMachine.h"
 #include "Geist/ResourceManager.h"
 #include "U7Globals.h"
@@ -325,7 +326,7 @@ void PatreonParadeState::Draw()
 	// 	DrawOutlinedText(g_SmallFont, "Press ESC to return to the main menu.", {4, 4}, g_SmallFont->baseSize, 1, WHITE);
 	// }
 
-	DrawOutlinedText(g_SmallFont, "Other Patrons:", {4, 4}, g_SmallFont->baseSize, 1, WHITE);
+	DrawOutlinedText(g_SmallFont, Localization::GetUiText("Other Patrons:"), {4, 4}, g_SmallFont->baseSize, 1, WHITE);
 
 	for (int i = 0; i < m_otherPatronNames.size(); i++)
 	{

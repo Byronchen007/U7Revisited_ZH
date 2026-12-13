@@ -14,6 +14,8 @@
 #include "Geist/Globals.h"
 #include "Geist/Engine.h"
 #include "Geist/Logging.h"
+#include "Geist/PixelUpscaler.h"
+#include "Geist/RealisticMaterials.h"
 #include "raylib.h"
 
 #include <algorithm>
@@ -1248,9 +1250,36 @@ namespace RoofMeshes
 			roof.BuildMeshes(cap, partOfTile, static_cast<int>(partByGroup.size()), meshes);
 
 			Image art = roof.TakeArt();
-			Texture2D texture = LoadTextureFromImage(art);
-			UnloadImage(art);
-			SetTextureFilter(texture, TEXTURE_FILTER_POINT);
+			const int reqScale = PixelUpscaler::GetScale();
+			int roofScale = 1;
+			if (reqScale >= 4 && art.width * 4 <= 4096 && art.height * 4 <= 4096)
+			{
+				roofScale = 4;
+			}
+			else if (reqScale >= 2 && art.width * 2 <= 4096 && art.height * 2 <= 4096)
+			{
+				roofScale = 2;
+			}
+
+			Texture2D texture{};
+			if (roofScale > 1)
+			{
+				Image upArt = PixelUpscaler::UpscaleRgba(art, roofScale);
+				UnloadImage(art);
+				texture = LoadTextureFromImage(upArt);
+				UnloadImage(upArt);
+				if (texture.id > 0)
+				{
+					GenTextureMipmaps(&texture);
+					SetTextureFilter(texture, TEXTURE_FILTER_ANISOTROPIC_4X);
+				}
+			}
+			else
+			{
+				texture = LoadTextureFromImage(art);
+				UnloadImage(art);
+				SetTextureFilter(texture, TEXTURE_FILTER_POINT);
+			}
 			SetTextureWrap(texture, TEXTURE_WRAP_CLAMP);
 			const int textureIndex = static_cast<int>(s_textures.size());
 			s_textures.push_back(texture);
@@ -1268,8 +1297,15 @@ namespace RoofMeshes
 					UploadMesh(&mesh, false);
 					part.model = LoadModelFromMesh(mesh);
 					part.model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = texture;
-					if (g_alphaDiscard.id > 0)
+					if (RealisticMaterials::IsReady() && RealisticMaterials::GetModelShader().id > 0)
+					{
+						part.model.materials[0].shader = RealisticMaterials::GetModelShader();
+						part.model.materials[0].maps[MATERIAL_MAP_SPECULAR].texture = RealisticMaterials::GetMaterialAtlas();
+					}
+					else if (g_alphaDiscard.id > 0)
+					{
 						part.model.materials[0].shader = g_alphaDiscard;
+					}
 					part.hasModel = true;
 				}
 				s_parts.push_back(part);
@@ -1320,13 +1356,27 @@ namespace RoofMeshes
 		// Two-sided: from inside (first person) the underside closes the gap
 		// between the wall tops and the roof. Culling is off for the whole
 		// game (Main.cpp); never turn it back on here, that blacks out 3D.
+		const bool useRealisticRoof = RealisticMaterials::IsReady() && RealisticMaterials::GetModelShader().id > 0;
+		if (useRealisticRoof)
+		{
+			RealisticMaterials::SetModelShaderMode(1.0f, 0.5f);
+		}
 		for (int index : toDraw)
 		{
 			RoofPart& part = s_parts[index];
+			if (useRealisticRoof && part.hasModel)
+			{
+				part.model.materials[0].shader = RealisticMaterials::GetModelShader();
+				part.model.materials[0].maps[MATERIAL_MAP_SPECULAR].texture = RealisticMaterials::GetMaterialAtlas();
+			}
 			const Color color = g_Terrain
 				? g_Terrain->GetLightingForObject(part.lightTile, g_camera.position)
 				: WHITE;
 			DrawModel(part.model, Vector3{ 0.0f, 0.0f, 0.0f }, 1.0f, color);
+		}
+		if (useRealisticRoof)
+		{
+			RealisticMaterials::SetModelShaderMode(0.0f, 0.5f);
 		}
 	}
 }

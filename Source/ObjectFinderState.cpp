@@ -1,5 +1,6 @@
 #include "Geist/Globals.h"
 #include "Geist/Engine.h"
+#include "Geist/Localization.h"
 #include "Geist/StateMachine.h"
 #include "Geist/ResourceManager.h"
 #include "U7Globals.h"
@@ -19,19 +20,19 @@ void ObjectFinderState::Init(const string& configfile)
 	m_gui.SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
 
 	m_gui.AddOctagonBox(GE_PANEL, 4, 4, 276, 352, g_Borders);
-	m_gui.AddTextArea(GE_TITLE, g_guiFont.get(), "Object Finder", 12, 11);
+	m_gui.AddTextArea(GE_TITLE, g_guiFont.get(), Localization::GetUiText("Object Finder"), 12, 11);
 	m_gui.AddTextInput(GE_SEARCH, 12, 24, 260, 11, g_guiFont.get(), "")->m_FormatNumbers = false;
 	m_gui.AddListBox(GE_MATCHES, 12, 40, 260, 150, g_guiFont.get());
 	m_gui.AddListBox(GE_INSTANCES, 12, 196, 260, 106, g_guiFont.get());
-	m_gui.AddStretchButton(GE_JUMP, 12, 306, 40, "Jump",
+	m_gui.AddStretchButton(GE_JUMP, 12, 306, 40, Localization::GetUiText("Jump"),
 		g_ShapeButtonL, g_ShapeButtonR, g_ShapeButtonM, g_ShapeButtonL, g_ShapeButtonR, g_ShapeButtonM);
-	m_gui.AddStretchButton(GE_TELEPORT, 58, 306, 80, "Teleport Party",
+	m_gui.AddStretchButton(GE_TELEPORT, 58, 306, 80, Localization::GetUiText("Teleport Party"),
 		g_ShapeButtonL, g_ShapeButtonR, g_ShapeButtonM, g_ShapeButtonL, g_ShapeButtonR, g_ShapeButtonM);
-	m_gui.AddTextArea(GE_LEGENDWORLD, g_guiFont.get(), "In world", 154, 309, 0, 0, MAGENTA);
-	m_gui.AddTextArea(GE_LEGENDCONTAINER, g_guiFont.get(), "In container", 204, 309, 0, 0, YELLOW);
-	m_gui.AddTextArea(GE_KEYSHELP, g_guiFont.get(), "Enter: jump   Esc: close and clear the results", 12, 322);
-	m_gui.AddTextArea(GE_GAMEHELP, g_guiFont.get(), "Back in the game, F3 / Shift+F3: next / previous", 12, 332);
-	m_gui.AddTextArea(GE_MAPHELP, g_guiFont.get(), "Map: wheel zooms, right-drag pans, click a dot to jump", 12, 342);
+	m_gui.AddTextArea(GE_LEGENDWORLD, g_guiFont.get(), Localization::GetUiText("In world"), 154, 309, 0, 0, MAGENTA);
+	m_gui.AddTextArea(GE_LEGENDCONTAINER, g_guiFont.get(), Localization::GetUiText("In container"), 204, 309, 0, 0, YELLOW);
+	m_gui.AddTextArea(GE_KEYSHELP, g_guiFont.get(), Localization::GetUiText("Enter: jump   Esc: close and clear the results"), 12, 322);
+	m_gui.AddTextArea(GE_GAMEHELP, g_guiFont.get(), Localization::GetUiText("Back in the game, F3 / Shift+F3: next / previous"), 12, 332);
+	m_gui.AddTextArea(GE_MAPHELP, g_guiFont.get(), Localization::GetUiText("Map: wheel zooms, right-drag pans, click a dot to jump"), 12, 342);
 
 	m_gui.AddOctagonBox(GE_MAPBORDER, 284, 4, 352, 352, g_Borders);
 

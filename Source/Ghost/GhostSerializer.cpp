@@ -1,5 +1,6 @@
 #include "GhostSerializer.h"
 #include "../Geist/Logging.h"
+#include "../Geist/Localization.h"
 #include "../Geist/ResourceManager.h"
 #include "../Geist/Primitives.h"
 #include "../Geist/Config.h"
@@ -506,7 +507,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 				// Load and apply font to panel
 				string fontPath = s_baseFontPath + fontName;
 				int fontSize = element.value("fontSize", 20);  // Default if not specified
-				auto fontPtr = make_shared<Font>(LoadFontEx(fontPath.c_str(), fontSize, 0, 0));
+				auto fontPtr = Localization::LoadLocalizedFontShared(fontPath, fontSize, 10);
 				m_loadedFonts.push_back(fontPtr);
 				panel->m_Font = fontPtr.get();
 			}
@@ -532,7 +533,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 		}
 		else if (type == "textbutton")
 		{
-			string text = element["text"];
+			string text = Localization::GetUiText(element["text"].get<std::string>());
 
 			// Load font with inheritance support
 			string fontName;
@@ -583,7 +584,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 		}
 		else if (type == "textarea")
 		{
-			string text = element["text"];
+			string text = Localization::GetUiText(element["text"].get<std::string>());
 
 			// Load font with inheritance support
 			string fontName;
@@ -1592,7 +1593,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 	{
 		// Get width and label
 		int width = element.value("width", 100);
-		string label = element.value("label", "");
+		string label = Localization::GetUiText(element.value("label", ""));
 		int indent = element.value("indent", 0);
 
 		// Get color
@@ -2951,15 +2952,15 @@ Font* GhostSerializer::LoadFontWithInheritance(const ghost_json& element, const 
 	}
 
 	// Load the font file
-	Font font;
+	std::shared_ptr<Font> fontPtr;
 	if (!outFontName.empty())
 	{
 		std::string fontPath = s_baseFontPath + outFontName;
-		font = LoadFontEx(fontPath.c_str(), outFontSize, 0, 0);
-		if (font.texture.id == 0)
+		fontPtr = Localization::LoadLocalizedFontShared(fontPath, outFontSize, 10);
+		if (!fontPtr || fontPtr->texture.id == 0)
 		{
 			Log("GhostSerializer::LoadFontWithInheritance - Failed to load font: " + fontPath + ", using default");
-			font = GetFontDefault();
+			fontPtr = std::make_shared<Font>(GetFontDefault());
 		}
 		else
 		{
@@ -2969,11 +2970,10 @@ Font* GhostSerializer::LoadFontWithInheritance(const ghost_json& element, const 
 	else
 	{
 		// No font specified, use default
-		font = GetFontDefault();
+		fontPtr = std::make_shared<Font>(GetFontDefault());
 	}
 
 	// Store font in shared_ptr to keep it alive
-	auto fontPtr = std::make_shared<Font>(font);
 	m_loadedFonts.push_back(fontPtr);
 	return fontPtr.get();
 }

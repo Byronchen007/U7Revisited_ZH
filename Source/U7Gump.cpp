@@ -11,6 +11,7 @@
 #include "Geist/Globals.h"
 #include "Geist/ResourceManager.h"
 #include "Geist/Logging.h"
+#include "Geist/Localization.h"
 #include "U7Globals.h"
 
 #include "raylib.h"
@@ -215,11 +216,14 @@ void Gump::Update()
 			auto object = GetObjectFromID(containerObjectId);
 			if (!object || !object->m_shapeData)
 				continue;
+			float iw = 0.0f;
+			float ih = 0.0f;
+			object->m_shapeData->GetInventoryIconSize(iw, ih);
 			Rectangle itemRect = {
 				m_gui.m_Pos.x + m_containerData.m_boxOffset.x + object->m_InventoryPos.x,
 				m_gui.m_Pos.y + m_containerData.m_boxOffset.y + object->m_InventoryPos.y,
-				float(object->m_shapeData->GetDefaultTextureImage().width),
-				float(object->m_shapeData->GetDefaultTextureImage().height)
+				iw,
+				ih
 			};
 			if (CheckCollisionPointRec(pos, itemRect))
 				return object;
@@ -282,7 +286,7 @@ void Gump::Update()
 					if (object->IsLocked())
 					{
 						if (g_mainState)
-							g_mainState->Bark(object, "Locked");
+							g_mainState->Bark(object, Localization::GetUiText("Locked", "Locked"));
 					}
 					else if (g_mainState)
 					{
@@ -339,8 +343,10 @@ void Gump::Update()
 			g_gumpManager->m_sourceGump = this;
 			g_gumpManager->m_sourceSlotIndex = -1;
 
-			auto img = object->m_shapeData->GetDefaultTextureImage();
-			g_gumpManager->m_draggedObjectOffset = {-img.width / 2.0f, -img.height / 2.0f};
+			float iw = 0.0f;
+			float ih = 0.0f;
+			object->m_shapeData->GetInventoryIconSize(iw, ih);
+			g_gumpManager->m_draggedObjectOffset = {-iw / 2.0f, -ih / 2.0f};
 
 			m_containerObject->m_shouldBeSorted = false;
 			g_gumpManager->CloseGumpForObject(object->m_ID);
@@ -367,7 +373,10 @@ U7Object* Gump::GetObjectUnderMousePointer()
 		auto object = GetObjectFromID(containerObjectId);
 		if (object && object->m_shapeData)
 		{
-			if (CheckCollisionPointRec(mousePos, Rectangle{ m_gui.m_Pos.x + (m_containerData.m_boxOffset.x * 1) + object->m_InventoryPos.x, m_gui.m_Pos.y + (m_containerData.m_boxOffset.y * 1) + object->m_InventoryPos.y, float(object->m_shapeData->GetDefaultTextureImage().width), float(object->m_shapeData->GetDefaultTextureImage().height) }))
+			float iw = 0.0f;
+			float ih = 0.0f;
+			object->m_shapeData->GetInventoryIconSize(iw, ih);
+			if (CheckCollisionPointRec(mousePos, Rectangle{ m_gui.m_Pos.x + (m_containerData.m_boxOffset.x * 1) + object->m_InventoryPos.x, m_gui.m_Pos.y + (m_containerData.m_boxOffset.y * 1) + object->m_InventoryPos.y, iw, ih }))
 			{
 				return object;
 			}
@@ -415,7 +424,13 @@ void Gump::SortContainer()
 		if (!aObj || !bObj || !aObj->m_shapeData || !bObj->m_shapeData)
 			return false;
 
-		return (aObj->m_shapeData->GetDefaultTextureImage().height > bObj->m_shapeData->GetDefaultTextureImage().height);
+		float ah = 0.0f;
+		float aw = 0.0f;
+		float bh = 0.0f;
+		float bw = 0.0f;
+		aObj->m_shapeData->GetInventoryIconSize(aw, ah);
+		bObj->m_shapeData->GetInventoryIconSize(bw, bh);
+		return (ah > bh);
 	});
 
     float currentX = 0.0f;      // Current x position in the current row
@@ -431,7 +446,11 @@ void Gump::SortContainer()
 		if (!itemObj || !itemObj->m_shapeData)
 			continue;
 
-        if (currentX + itemObj->m_shapeData->GetDefaultTextureImage().width > m_containerData.m_boxSize.x * 1) {
+        float itemW = 0.0f;
+        float itemH = 0.0f;
+        itemObj->m_shapeData->GetInventoryIconSize(itemW, itemH);
+
+        if (currentX + itemW > m_containerData.m_boxSize.x * 1) {
             currentX = 0.0f;
             currentY += maxRowHeight;
             maxRowHeight = 0.0f;
@@ -439,8 +458,8 @@ void Gump::SortContainer()
 
         // Place the item
         itemObj->m_InventoryPos = { currentX, currentY };
-        currentX += itemObj->m_shapeData->GetDefaultTextureImage().width;
-        maxRowHeight = std::max(int(maxRowHeight), itemObj->m_shapeData->GetDefaultTextureImage().height);
+        currentX += itemW;
+        maxRowHeight = std::max(maxRowHeight, itemH);
         totalWidth = std::max(totalWidth, currentX);
     }
 

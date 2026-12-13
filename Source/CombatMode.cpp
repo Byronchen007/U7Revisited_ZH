@@ -7,6 +7,7 @@
 #include "PathfindingSystem.h"
 #include "Geist/Engine.h"
 #include "Geist/Config.h"
+#include "Geist/Localization.h"
 #include "Geist/Logging.h"
 #include "raylib.h"
 #include "raymath.h"
@@ -146,9 +147,9 @@ void CombatMode::OnEnter(MainState& main)
 	if (IsImplemented())
 		return;
 
-	std::string line = std::string(GetDisplayName()) + " combat is not implemented yet.";
+	std::string line = Localization::GetUiText(GetDisplayName()) + Localization::GetUiText(" combat is not implemented yet.");
 	AddCombatConsoleString(line, YELLOW);
-	AddCombatConsoleString("Combat is frozen. Press C or Escape to leave.", WHITE);
+	AddCombatConsoleString(Localization::GetUiText("Combat is frozen. Press C or Escape to leave."), WHITE);
 	Log(std::string("CombatMode stub enter: ") + GetDisplayName());
 }
 
@@ -171,7 +172,7 @@ void CombatMode::HandleInput(MainState& main)
 	if (IsKeyPressed(KEY_SPACE))
 	{
 		AddCombatConsoleString(
-			std::string(GetDisplayName()) + " - coming soon. Press C or Escape to leave combat.",
+			Localization::GetUiText(GetDisplayName()) + Localization::GetUiText(" - coming soon. Press C or Escape to leave combat."),
 			YELLOW);
 	}
 }
@@ -186,8 +187,8 @@ void CombatMode::DrawHud(MainState& main)
 	if (!font)
 		return;
 
-	const std::string title = std::string(GetDisplayName()) + " - Coming Soon";
-	const std::string hint = "Press C or Escape to leave combat";
+	const std::string title = Localization::GetUiText(GetDisplayName()) + Localization::GetUiText(" - Coming Soon");
+	const std::string hint = Localization::GetUiText("Press C or Escape to leave combat");
 	const float fontSize = static_cast<float>(font->baseSize);
 	const float titleW = MeasureTextEx(*font, title.c_str(), fontSize, 1).x;
 	const float hintW = MeasureTextEx(*font, hint.c_str(), fontSize, 1).x;

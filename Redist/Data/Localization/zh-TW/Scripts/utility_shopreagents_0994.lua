@@ -1,0 +1,43 @@
+--- Best guess: Manages a shop dialogue with a gargoyle vendor for purchasing magical reagents, handling item selection, pricing, and inventory checks, similar to func_08DC.
+function utility_shopreagents_0994()
+    start_conversation()
+    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_0010, var_0011, var_0012
+
+    save_answers()
+    var_0000 = true
+    var_0001 = {"再看看", "血苔", "大蒜", "人蔘", "硫磺灰"}
+    var_0002 = {0, 842, 842, 842, 842}
+    var_0003 = {359, 1, 4, 5, 7}
+    var_0004 = {0, 2, 1, 1, 3}
+    var_0005 = ""
+    var_0006 = 0
+    var_0007 = {"", " 每次施法用量", " 每份用量", " 每份用量", " 每份用量"}
+    var_0008 = 1
+    while var_0000 do
+        var_0009 = utility_select_option_index_1036(var_0001)
+        if var_0009 == 1 then
+            add_dialogue("「尚可接受。」")
+            var_0000 = false
+        else
+            var_0010 = utility_shop_1052(var_0007[var_0009], var_0004[var_0009], var_0006, var_0001[var_0009], var_0005)
+            var_0011 = 0
+            add_dialogue("^" .. var_0010 .. "。是否同意此價？")
+            var_0012 = ask_yes_no()
+            if var_0012 then
+                add_dialogue("「欲購買幾份？」")
+                var_0011 = utility_shop_1016(true, 1, 20, var_0004[var_0009], var_0008, var_0003[var_0009], var_0002[var_0009])
+            end
+            if var_0011 == 1 then
+                add_dialogue("「達成協議！」")
+            elseif var_0011 == 2 then
+                add_dialogue("「無法攜帶如此多物品！」他搖了搖頭。")
+            elseif var_0011 == 3 then
+                add_dialogue("「沒有足夠金幣購買此物！」")
+            end
+            add_dialogue("「還需要其他物品嗎？」")
+            var_0000 = ask_yes_no()
+        end
+    end
+    restore_answers()
+    return
+end

@@ -4,6 +4,7 @@
 #include <raylib.h>
 #include <raymath.h>
 #include <Geist/Primitives.h>
+#include <Geist/PixelUpscaler.h>
 #include <Geist/IO.h>
 #include <Geist/Globals.h>
 #include <Geist/Engine.h>
@@ -449,11 +450,86 @@ void ModTexture::MoveImageColumnDown(int column)
 	}
 }
 
+namespace
+{
+	// 僅對有啟用高清放大且為合法非佔位貼圖（>1px 且 <= 512px）的影像進行高清化，
+	// 避免對 1x1 佔位圖或過大的 UI 整頁貼圖浪費資源
+	bool ShouldUpscaleModImage(const Image& img)
+	{
+		return PixelUpscaler::GetScale() > 1 &&
+		       img.data != nullptr &&
+		       img.width > 1 &&
+		       img.height > 1 &&
+		       img.width <= 512 &&
+		       img.height <= 512;
+	}
+
+	Texture2D UploadModTextureImage(const Image& img)
+	{
+		if (ShouldUpscaleModImage(img))
+		{
+			Image upscaled = PixelUpscaler::UpscaleRgba(img, PixelUpscaler::GetScale());
+			if (upscaled.data != nullptr)
+			{
+				Texture2D tex = LoadTextureFromImage(upscaled);
+				UnloadImage(upscaled);
+				if (tex.id > 0)
+				{
+					SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
+					SetTextureWrap(tex, TEXTURE_WRAP_CLAMP);
+					return tex;
+				}
+			}
+		}
+
+		Texture2D tex = LoadTextureFromImage(img);
+		SetTextureFilter(tex, TEXTURE_FILTER_POINT);
+		return tex;
+	}
+}
+
 void ModTexture::UpdateTexture()
 {
+	if (m_Image.data == nullptr)
+	{
+		if (m_Texture.id > 0)
+		{
+			UnloadTexture(m_Texture);
+			m_Texture = { 0 };
+		}
+		return;
+	}
+
+	if (ShouldUpscaleModImage(m_Image))
+	{
+		Image upscaled = PixelUpscaler::UpscaleRgba(m_Image, PixelUpscaler::GetScale());
+		if (upscaled.data != nullptr)
+		{
+			if (m_Texture.id > 0 && m_Texture.width == upscaled.width && m_Texture.height == upscaled.height)
+			{
+				::UpdateTexture(m_Texture, upscaled.data);
+			}
+			else
+			{
+				if (m_Texture.id > 0)
+				{
+					UnloadTexture(m_Texture);
+					m_Texture = { 0 };
+				}
+				m_Texture = LoadTextureFromImage(upscaled);
+				if (m_Texture.id > 0)
+				{
+					SetTextureFilter(m_Texture, TEXTURE_FILTER_BILINEAR);
+					SetTextureWrap(m_Texture, TEXTURE_WRAP_CLAMP);
+				}
+			}
+			UnloadImage(upscaled);
+			return;
+		}
+	}
+
 	// Prefer in-place GPU upload so palette/cuboid refresh does not leak textures.
-	if (m_Texture.id > 0 && m_Image.data != nullptr
-		&& m_Texture.width == m_Image.width && m_Texture.height == m_Image.height)
+	if (m_Texture.id > 0 && m_Texture.width == m_Image.width && m_Texture.height == m_Image.height)
 	{
 		::UpdateTexture(m_Texture, m_Image.data);
 		return;
@@ -463,10 +539,6 @@ void ModTexture::UpdateTexture()
 	{
 		UnloadTexture(m_Texture);
 		m_Texture = { 0 };
-	}
-	if (m_Image.data == nullptr)
-	{
-		return;
 	}
 	m_Texture = LoadTextureFromImage(m_Image);
 	SetTextureFilter(m_Texture, TEXTURE_FILTER_POINT);
@@ -486,10 +558,9 @@ void ModTexture::AssignImage(char* image)
 	}
 	m_Image = LoadImage(image);
 	m_OriginalImage = m_Image;
-	m_Texture = LoadTextureFromImage(m_Image);
 	width = m_Image.width;
 	height = m_Image.height;
-	SetTextureFilter(m_Texture, TEXTURE_FILTER_POINT);
+	m_Texture = UploadModTextureImage(m_Image);
 }
 
 void ModTexture::AssignImage(Image img)
@@ -501,10 +572,9 @@ void ModTexture::AssignImage(Image img)
 	}
 	m_Image = img;
 	m_OriginalImage = m_Image;
-	m_Texture = LoadTextureFromImage(m_Image);
 	width = m_Image.width;
 	height = m_Image.height;
-	SetTextureFilter(m_Texture, TEXTURE_FILTER_POINT);
+	m_Texture = UploadModTextureImage(m_Image);
 }
 
 void ModTexture::ResizeImage(float newWidth, float newHeight)

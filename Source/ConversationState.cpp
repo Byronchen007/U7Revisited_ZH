@@ -10,6 +10,7 @@
 #include "U7Globals.h"
 #include "U7Object.h"
 #include "ConversationState.h"
+#include "Geist/Localization.h"
 #include <string>
 #include <iomanip>
 #include <cmath>
@@ -59,6 +60,17 @@ namespace
 		bool valid = false;
 	};
 
+	// 讀取對話框背景不透明度（0 = 完全透明，1..255 = 半透明黑底）
+	unsigned char GetDialogueBgAlpha()
+	{
+		if (g_Engine != nullptr && g_Engine->m_EngineConfig.HasNumber("dialogue_bg_alpha"))
+		{
+			const int raw = static_cast<int>(std::lround(g_Engine->m_EngineConfig.GetNumber("dialogue_bg_alpha")));
+			return static_cast<unsigned char>(std::clamp(raw, 0, 255));
+		}
+		return 0;
+	}
+
 	std::string CapitalizeAnswer(const std::string& answer)
 	{
 		std::string capsAnswer = answer;
@@ -69,6 +81,20 @@ namespace
 			capsAnswer[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(capsAnswer[0])));
 		}
 		return capsAnswer;
+	}
+
+	float GetAnswerFontSize(const Font* font)
+	{
+		if (font == nullptr)
+		{
+			return 14.f;
+		}
+		if (Localization::IsLocalized())
+		{
+			const float scaled = font->baseSize * 1.25f;
+			return (scaled > 16.f) ? 16.f : scaled;
+		}
+		return font->baseSize * 2.f;
 	}
 
 	// Shared by Draw and hit-testing so click boxes always match on-screen text.
@@ -88,8 +114,11 @@ namespace
 			return;
 		}
 
-		const float fontSize = font->baseSize * 2.f;
-		const float lineSpacing = font->baseSize * 2.f;
+		const float fontSize = GetAnswerFontSize(font);
+		const float lineSpacing = Localization::IsLocalized() ? (fontSize + 2.f) : (font->baseSize * 2.f);
+		std::shared_ptr<Font> hiResFont = (Localization::IsLocalized() && g_DrawScale > 1.0f)
+			? Localization::GetHiResDialogueFont(g_DrawScale)
+			: nullptr;
 		const int count = static_cast<int>(answers.size());
 		const int columnCount = (count + kMaxAnswersPerColumn - 1) / kMaxAnswersPerColumn;
 		const int rowsInFirstColumn = std::min(count, kMaxAnswersPerColumn);
@@ -110,7 +139,17 @@ namespace
 			for (int i = startIdx; i < endIdx; ++i)
 			{
 				const std::string display = "* " + CapitalizeAnswer(answers[i]);
-				const Vector2 size = MeasureTextEx(*font, display.c_str(), fontSize, 1);
+				Vector2 size{};
+				if (hiResFont)
+				{
+					const float hiSpacing = std::max(1.0f, std::round(g_DrawScale));
+					const Vector2 hiSize = MeasureTextEx(*hiResFont, display.c_str(), fontSize * g_DrawScale, hiSpacing);
+					size = { hiSize.x / g_DrawScale, hiSize.y / g_DrawScale };
+				}
+				else
+				{
+					size = MeasureTextEx(*font, display.c_str(), fontSize, 1);
+				}
 				if (size.x > maxWidth)
 				{
 					maxWidth = size.x;
@@ -194,6 +233,15 @@ namespace
 	// Same integer truncation as DrawParagraph's width test.
 	int DialogueMeasureWidth(const std::string& text, float fontSize)
 	{
+		if (Localization::IsLocalized() && g_DrawScale > 1.0f)
+		{
+			if (auto hiResFont = Localization::GetHiResDialogueFont(g_DrawScale))
+			{
+				const float hiSpacing = std::max(1.0f, std::round(static_cast<float>(kDialogueSpacing) * g_DrawScale));
+				const float hiWidth = MeasureTextEx(*hiResFont, text.c_str(), fontSize * g_DrawScale, hiSpacing).x;
+				return static_cast<int>(hiWidth / g_DrawScale);
+			}
+		}
 		return static_cast<int>(MeasureTextEx(*g_ConversationFont, text.c_str(), fontSize, kDialogueSpacing).x);
 	}
 
@@ -265,6 +313,77 @@ namespace
 		return parts;
 	}
 
+	struct DialogueAtom
+	{
+		std::string text;
+		bool spaceBefore = false;
+	};
+
+	std::vector<DialogueAtom> SplitRawLineAtoms(const std::string& rawLine)
+	{
+		std::vector<DialogueAtom> atoms;
+		size_t idx = 0;
+		bool pendingSpace = false;
+		std::string asciiBuf;
+
+		auto flushAscii = [&]()
+		{
+			if (!asciiBuf.empty())
+			{
+				atoms.push_back({std::move(asciiBuf), pendingSpace});
+				asciiBuf.clear();
+				pendingSpace = false;
+			}
+		};
+
+		while (idx < rawLine.size())
+		{
+			const size_t charStart = idx;
+			const uint32_t cp = Localization::NextUtf8Codepoint(rawLine, idx);
+			if (cp == ' ' || cp == '\t' || cp == '\r')
+			{
+				flushAscii();
+				if (!atoms.empty())
+				{
+					pendingSpace = true;
+				}
+				continue;
+			}
+
+			if (cp < 0x80)
+			{
+				asciiBuf.push_back(static_cast<char>(cp));
+			}
+			else if (Localization::IsNoLineStartPunctuation(cp))
+			{
+				const std::string ch = rawLine.substr(charStart, idx - charStart);
+				if (!asciiBuf.empty())
+				{
+					asciiBuf += ch;
+					flushAscii();
+				}
+				else if (!atoms.empty() && !pendingSpace)
+				{
+					atoms.back().text += ch;
+				}
+				else
+				{
+					atoms.push_back({ch, pendingSpace});
+					pendingSpace = false;
+				}
+			}
+			else
+			{
+				flushAscii();
+				atoms.push_back({rawLine.substr(charStart, idx - charStart), pendingSpace});
+				pendingSpace = false;
+			}
+		}
+
+		flushAscii();
+		return atoms;
+	}
+
 	std::vector<DialogueVisLine> WrapDialogueLines(const std::string& text, float fontSize, bool& brokeLongToken)
 	{
 		brokeLongToken = false;
@@ -299,23 +418,29 @@ namespace
 			bool lineHard = !firstParagraph;
 			firstParagraph = false;
 
-			std::stringstream words(rawline);
-			std::string word;
-			while (words >> word)
+			const std::vector<DialogueAtom> atoms = SplitRawLineAtoms(rawline);
+			for (const DialogueAtom& atom : atoms)
 			{
-				const std::vector<std::string> parts = BreakDialogueToken(word, fontSize);
+				const std::vector<std::string> parts = BreakDialogueToken(atom.text, fontSize);
 				if (parts.size() > 1)
 				{
 					brokeLongToken = true;
 				}
-				for (const std::string& part : parts)
+				for (size_t partIdx = 0; partIdx < parts.size(); ++partIdx)
 				{
-					if (!line.empty() && DialogueMeasureWidth(line + part, fontSize) > maxWidth)
+					const std::string& part = parts[partIdx];
+					const bool needSpace = (partIdx == 0) && atom.spaceBefore && !line.empty();
+					const std::string candidate = needSpace ? (line + " " + part) : (line + part);
+					if (!line.empty() && DialogueMeasureWidth(candidate, fontSize) > maxWidth)
 					{
 						flushLine(lineHard);
 						lineHard = false;
+						line = part;
 					}
-					line += part + " ";
+					else
+					{
+						line = candidate;
+					}
 				}
 			}
 			flushLine(lineHard);
@@ -328,6 +453,7 @@ namespace
 		std::string text;
 		int newlinesBefore = 0;
 		bool startsSentence = false;
+		bool spaceBefore = false;
 	};
 
 	bool IsSentenceCloserChar(unsigned char c)
@@ -364,8 +490,14 @@ namespace
 
 	bool WordEndsSentence(const std::string& word)
 	{
-		int i = static_cast<int>(word.size()) - 1;
-		while (i >= 0 && IsSentenceCloserChar(static_cast<unsigned char>(word[i])))
+		std::vector<uint32_t> cps;
+		size_t idx = 0;
+		while (idx < word.size())
+		{
+			cps.push_back(Localization::NextUtf8Codepoint(word, idx));
+		}
+		int i = static_cast<int>(cps.size()) - 1;
+		while (i >= 0 && Localization::IsSentenceCloserCodepoint(cps[static_cast<size_t>(i)]))
 		{
 			--i;
 		}
@@ -373,8 +505,8 @@ namespace
 		{
 			return false;
 		}
-		const char mark = word[i];
-		if (mark != '.' && mark != '!' && mark != '?')
+		const uint32_t mark = cps[static_cast<size_t>(i)];
+		if (!Localization::IsSentenceEndCodepoint(mark))
 		{
 			return false;
 		}
@@ -407,22 +539,22 @@ namespace
 			}
 			seenParagraph = true;
 
-			std::stringstream stream(rawline);
-			std::string word;
-			while (stream >> word)
+			const std::vector<DialogueAtom> atoms = SplitRawLineAtoms(rawline);
+			for (const DialogueAtom& atom : atoms)
 			{
-				const std::vector<std::string> parts = BreakDialogueToken(word, fontSize);
+				const std::vector<std::string> parts = BreakDialogueToken(atom.text, fontSize);
 				if (parts.size() > 1)
 				{
 					brokeLongToken = true;
 				}
-				const bool endsSentence = WordEndsSentence(word);
+				const bool endsSentence = WordEndsSentence(atom.text);
 				for (size_t partIndex = 0; partIndex < parts.size(); ++partIndex)
 				{
 					DialogueWord token;
 					token.text = parts[partIndex];
 					token.newlinesBefore = (partIndex == 0) ? newlinesBeforeNext : 0;
 					token.startsSentence = (partIndex == 0) && nextStartsSentence;
+					token.spaceBefore = (partIndex == 0) && atom.spaceBefore;
 					words.push_back(std::move(token));
 					newlinesBeforeNext = 0;
 				}
@@ -473,12 +605,14 @@ namespace
 				out.text.push_back('\n');
 			}
 			out.closed += blanks;
-			out.line = word.text + " ";
+			out.line = word.text;
 			out.text += word.text;
 			return true;
 		}
 
-		if (!out.line.empty() && DialogueMeasureWidth(out.line + word.text, fontSize) > maxWidth)
+		const bool needSpace = word.spaceBefore && !out.line.empty();
+		const std::string lineCandidate = needSpace ? (out.line + " " + word.text) : (out.line + word.text);
+		if (!out.line.empty() && DialogueMeasureWidth(lineCandidate, fontSize) > maxWidth)
 		{
 			out.closed += 1;
 			out.line.clear();
@@ -488,10 +622,10 @@ namespace
 			}
 			if (!out.text.empty() && out.text.back() != '\n')
 			{
-				out.text.push_back(' ');
+				out.text.push_back('\n');
 			}
 			out.text += word.text;
-			out.line = word.text + " ";
+			out.line = word.text;
 			return true;
 		}
 
@@ -500,12 +634,12 @@ namespace
 			return false;
 		}
 
-		if (!out.line.empty() && !out.text.empty() && out.text.back() != '\n')
+		if (needSpace && !out.text.empty() && out.text.back() != '\n')
 		{
 			out.text.push_back(' ');
 		}
 		out.text += word.text;
-		out.line += word.text + " ";
+		out.line = lineCandidate;
 		return true;
 	}
 
@@ -837,9 +971,12 @@ void ConversationState::Update()
 					}
 					else if (m_steps[0].type == ConversationStepType::STEP_MULTIPLE_CHOICE)
 					{
-						if (m_answers[i] == "Yes" || m_answers[i] == "No")
+						const std::string yesLoc = Localization::GetUiText("yes", "Yes");
+						const std::string noLoc = Localization::GetUiText("no", "No");
+						if (m_answers[i] == "Yes" || m_answers[i] == "No" ||
+						    m_answers[i] == yesLoc || m_answers[i] == noLoc)
 						{
-							bool yes = (m_answers[i] == "Yes");
+							bool yes = (m_answers[i] == "Yes" || m_answers[i] == yesLoc);
 							SelectYesNo(yes);
 							return;
 						}
@@ -914,27 +1051,64 @@ void ConversationState::Draw()
 	// (flats / deferred meshes / pixelated mode).
 	DrawGameWorldFrame(true);
 
+	std::shared_ptr<Font> hiResFont = (Localization::IsLocalized() && g_DrawScale > 1.0f)
+		? Localization::GetHiResDialogueFont(g_DrawScale)
+		: nullptr;
+	const bool drawHiResNative = (hiResFont != nullptr);
+
+	std::vector<AnswerDrawInfo> answerItems;
+	bool hasAnswerItems = false;
+
+	const unsigned char bgAlpha = GetDialogueBgAlpha();
+	Texture* primaryHdFace = GetRealisticPortraitTexture(m_npcId, m_npcFrame);
+	Texture* secondHdFace = m_secondSpeakerActive ? GetRealisticPortraitTexture(m_secondSpeakerId, m_secondSpeakerFrame) : nullptr;
+	// 巨蛇之島聖者頭像幀號與黑月之門相反（SI：0=女、1=男；BG：0=男、1=女）
+	const int avatarFrame = IsSerpentIsleMode()
+		? (g_Player->GetIsMale() ? 1 : 0)
+		: (g_Player->GetIsMale() ? 0 : 1);
+	Texture* avatarHdFace = (m_waitingForAnswer && !m_numberBarPending && !m_secondSpeakerActive)
+		? GetRealisticPortraitTexture(0, avatarFrame)
+		: nullptr;
+
 	BeginTextureMode(g_guiRenderTarget);
 	ClearBackground({0, 0, 0, 0});
-	DrawRectangleRounded({kDialogueBoxX, kDialogueBoxY, kDialogueBoxW, kDialogueBoxH}, .25, 100, {0, 0, 0, 224});
+	if (bgAlpha > 0)
+	{
+		DrawRectangleRounded({kDialogueBoxX, kDialogueBoxY, kDialogueBoxW, kDialogueBoxH}, .25, 100, {0, 0, 0, bgAlpha});
+	}
 
 	m_Gui->Draw();
 
-	DrawTextureEx(*g_ResourceManager->GetTexture("U7FACES" + to_string(m_npcId) + to_string(m_npcFrame)), {4, 10}, 0, 2,
-	              WHITE);
+	if (primaryHdFace == nullptr)
+	{
+		DrawTextureEx(*g_ResourceManager->GetTexture("U7FACES" + to_string(m_npcId) + to_string(m_npcFrame)), {4, 10}, 0, 2,
+		              WHITE);
+	}
 
-	DrawParagraph(g_ConversationFont, m_currentDialogue, {kDialogueTextX, kDialogueTextY}, kDialogueTextMaxWidth,
-	              g_ConversationFont.get()->baseSize, kDialogueSpacing, YELLOW);
+	if (!drawHiResNative)
+	{
+		DrawParagraph(g_ConversationFont, m_currentDialogue, {kDialogueTextX, kDialogueTextY}, kDialogueTextMaxWidth,
+		              g_ConversationFont.get()->baseSize, kDialogueSpacing, YELLOW, true);
+	}
 
 	if (m_secondSpeakerActive)
 	{
-		DrawRectangleRounded({100, 240, 500, 110}, .25, 100, {0, 0, 0, 224});
-		DrawTextureEx(
-			*g_ResourceManager->GetTexture("U7FACES" + to_string(m_secondSpeakerId) + to_string(m_secondSpeakerFrame)),
-			{4, 240}, 0, 2, WHITE);
+		if (bgAlpha > 0)
+		{
+			DrawRectangleRounded({100, 240, 500, 110}, .25, 100, {0, 0, 0, bgAlpha});
+		}
+		if (secondHdFace == nullptr)
+		{
+			DrawTextureEx(
+				*g_ResourceManager->GetTexture("U7FACES" + to_string(m_secondSpeakerId) + to_string(m_secondSpeakerFrame)),
+				{4, 240}, 0, 2, WHITE);
+		}
 
-		DrawParagraph(g_ConversationFont, m_secondSpeakerDialogue, {115, 250}, 380,
-		              g_ConversationFont.get()->baseSize, 1, YELLOW);
+		if (!drawHiResNative)
+		{
+			DrawParagraph(g_ConversationFont, m_secondSpeakerDialogue, {115, 250}, 380,
+			              g_ConversationFont.get()->baseSize, 1, YELLOW, true);
+		}
 	}
 
 	if (m_waitingForAnswer)
@@ -945,32 +1119,32 @@ void ConversationState::Draw()
 		}
 		else if (!m_secondSpeakerActive)
 		{
-			Texture* thisTexture = nullptr;
-			if (!g_Player->GetIsMale()) // Avatar is always a special case
+			if (avatarHdFace == nullptr)
 			{
-				//  I'm a pretty girl!
-				thisTexture = g_ResourceManager->GetTexture("U7FACES" + to_string(0) + to_string(1));
-			}
-			else
-			{
-				thisTexture = g_ResourceManager->GetTexture("U7FACES" + to_string(0) + to_string(0));
+				// 統一依各模式計算好的 avatarFrame 載入原版頭像
+				Texture* thisTexture = g_ResourceManager->GetTexture("U7FACES" + to_string(0) + to_string(avatarFrame));
+				if (thisTexture != nullptr)
+				{
+					DrawTextureEx(*thisTexture, {100, 135}, 0, 2, WHITE);
+				}
 			}
 
-			DrawTextureEx(*thisTexture, {100, 135}, 0, 2, WHITE);
-
-			std::vector<AnswerDrawInfo> answerItems;
 			AnswerBackdrop answerBackdrop;
 			BuildAnswerLayout(m_answers, answerItems, &answerBackdrop);
+			hasAnswerItems = true;
 
-			if (answerBackdrop.valid)
+			if (answerBackdrop.valid && bgAlpha > 0)
 			{
-				DrawRectangleRounded(answerBackdrop.box, answerBackdrop.roundness, 100, {0, 0, 0, 224});
+				DrawRectangleRounded(answerBackdrop.box, answerBackdrop.roundness, 100, {0, 0, 0, bgAlpha});
 			}
 
-			const float fontSize = g_SmallFont.get()->baseSize * 2.f;
-			for (const AnswerDrawInfo& item : answerItems)
+			if (!drawHiResNative)
 			{
-				DrawOutlinedText(g_SmallFont, item.displayText, {item.x, item.y}, fontSize, 1, YELLOW);
+				const float fontSize = GetAnswerFontSize(g_SmallFont.get());
+				for (const AnswerDrawInfo& item : answerItems)
+				{
+					DrawOutlinedText(g_SmallFont, item.displayText, {item.x, item.y}, fontSize, 1, YELLOW);
+				}
 			}
 		}
 	}
@@ -987,6 +1161,62 @@ void ConversationState::Draw()
 		               -float(g_Engine->m_ScreenHeight)
 	               },
 	               {0, 0}, 0, WHITE);
+
+	// 於原生螢幕解析度繪製高解析度真人頭像，避免經過 640x360 RenderTarget 產生鋸齒
+	if (primaryHdFace != nullptr)
+	{
+		DrawRealisticPortraitNative(primaryHdFace, {4.f, 10.f, 88.f, 104.f});
+	}
+	if (secondHdFace != nullptr)
+	{
+		DrawRealisticPortraitNative(secondHdFace, {4.f, 240.f, 88.f, 104.f});
+	}
+	if (avatarHdFace != nullptr)
+	{
+		DrawRealisticPortraitNative(avatarHdFace, {100.f, 135.f, 82.f, 97.f});
+	}
+
+	// 於原生螢幕解析度繪製中文對話與選項文字，避免 640x360 RenderTarget 放大導致糊化
+	if (drawHiResNative)
+	{
+		const int hiSpacing = std::max(1, static_cast<int>(std::round(static_cast<float>(kDialogueSpacing) * g_DrawScale)));
+		const float dialogueSize = static_cast<float>(g_ConversationFont->baseSize) * g_DrawScale;
+
+		DrawParagraph(hiResFont,
+		              m_currentDialogue,
+		              {kDialogueTextX * g_DrawScale, kDialogueTextY * g_DrawScale},
+		              kDialogueTextMaxWidth * g_DrawScale,
+		              dialogueSize,
+		              hiSpacing,
+		              YELLOW,
+		              true);
+
+		if (m_secondSpeakerActive)
+		{
+			DrawParagraph(hiResFont,
+			              m_secondSpeakerDialogue,
+			              {115.f * g_DrawScale, 250.f * g_DrawScale},
+			              380.f * g_DrawScale,
+			              dialogueSize,
+			              hiSpacing,
+			              YELLOW,
+			              true);
+		}
+
+		if (hasAnswerItems)
+		{
+			const float answerSize = GetAnswerFontSize(g_SmallFont.get()) * g_DrawScale;
+			for (const AnswerDrawInfo& item : answerItems)
+			{
+				DrawOutlinedText(hiResFont,
+				                 item.displayText,
+				                 {item.x * g_DrawScale, item.y * g_DrawScale},
+				                 answerSize,
+				                 hiSpacing,
+				                 YELLOW);
+			}
+		}
+	}
 }
 
 void ConversationState::AddAnswers(std::vector<std::string> answers)

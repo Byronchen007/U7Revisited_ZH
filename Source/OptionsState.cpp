@@ -1,5 +1,6 @@
 #include "Geist/Globals.h"
 #include "Geist/Engine.h"
+#include "Geist/Localization.h"
 #include "Geist/SoundSystem.h"
 #include "raylib.h"
 #include "OptionsState.h"
@@ -244,7 +245,7 @@ void OptionsState::Update()
 				g_Engine->m_EngineConfig.SetNumber("v_res", g_Engine->m_RenderHeight * m_newDrawScale);
 				g_Engine->m_EngineConfig.Save();
 				m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-					"Please restart to change resolution.";
+					Localization::GetUiText("Please restart to change resolution.");
 			}
 		}
 
@@ -259,7 +260,7 @@ void OptionsState::Update()
 				g_Engine->m_EngineConfig.SetNumber("v_res", g_Engine->m_RenderHeight * (m_newDrawScale));
 				g_Engine->m_EngineConfig.Save();
 				m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-					"Please restart to change resolution.";
+					Localization::GetUiText("Please restart to change resolution.");
 			}
 		}
 
@@ -307,15 +308,15 @@ void OptionsState::CreateOptionsGUI()
 	int x = 210;
 	int y = 70;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_TITLE, g_SmallFont.get(), "Options", 320, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_TITLE, g_SmallFont.get(), Localization::GetUiText("Options"), 320, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::CENTERED, 0, 1, true);
 
 	y += 18;
 
-	m_Gui->AddStretchButton(GUI_OPTIONS_TAB_SYSTEM, 210, y, 70, "System",
+	m_Gui->AddStretchButton(GUI_OPTIONS_TAB_SYSTEM, 210, y, 70, Localization::GetUiText("System"),
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
-	m_Gui->AddStretchButton(GUI_OPTIONS_TAB_GAMEPLAY, 290, y, 80, "Gameplay",
+	m_Gui->AddStretchButton(GUI_OPTIONS_TAB_GAMEPLAY, 290, y, 80, Localization::GetUiText("Gameplay"),
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
@@ -325,7 +326,7 @@ void OptionsState::CreateOptionsGUI()
 	// ---- System tab content ----
 	m_systemElementIds.clear();
 
-	m_Gui->AddTextArea(GUI_OPTIONS_MUSIC_LABEL, g_SmallFont.get(), "Music Volume:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_MUSIC_LABEL, g_SmallFont.get(), Localization::GetUiText("Music Volume:"), x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_MUSIC_LABEL);
 	GuiIconButton* downButton = m_Gui->AddIconButton(GUI_OPTIONS_MUSIC_VOLUME_DOWN_BUTTON, 300, y, g_LeftArrow);
@@ -339,7 +340,7 @@ void OptionsState::CreateOptionsGUI()
 
 	y += 20;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_SOUND_LABEL, g_SmallFont.get(), "Sound Volume:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_SOUND_LABEL, g_SmallFont.get(), Localization::GetUiText("Sound Volume:"), x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_SOUND_LABEL);
 	GuiIconButton* downSButton = m_Gui->AddIconButton(GUI_OPTIONS_SOUND_VOLUME_DOWN_BUTTON, 300, y, g_LeftArrow);
@@ -353,7 +354,7 @@ void OptionsState::CreateOptionsGUI()
 
 	y += 20;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_RESOLUTION_LABEL, g_SmallFont.get(), "Resolution:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_RESOLUTION_LABEL, g_SmallFont.get(), Localization::GetUiText("Resolution:"), x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_RESOLUTION_LABEL);
 	m_Gui->AddIconButton(GUI_OPTIONS_PREV_RESOLUTION_BUTTON, 300, y, g_LeftArrow);
@@ -365,7 +366,7 @@ void OptionsState::CreateOptionsGUI()
 
 	y += 20;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_FULLSCREEN_LABEL, g_SmallFont.get(), "Fullscreen:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_FULLSCREEN_LABEL, g_SmallFont.get(), Localization::GetUiText("Fullscreen:"), x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_FULLSCREEN_LABEL);
 	GuiCheckBox* fullscreenCheckBox = m_Gui->AddCheckBox(GUI_OPTIONS_FULLSCREEN_CHECKBOX, 320, y, 10, 10, 1, 1, GRAY, 0, true);
@@ -378,7 +379,7 @@ void OptionsState::CreateOptionsGUI()
 	m_systemElementIds.push_back(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA);
 
 	y += 30;
-	m_Gui->AddStretchButton(GUI_OPTIONS_SAVE_GAME_BUTTON, 224, y, 70, "Save/Load",
+	m_Gui->AddStretchButton(GUI_OPTIONS_SAVE_GAME_BUTTON, 224, y, 80, Localization::GetUiText("Save/Load"),
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 	m_systemElementIds.push_back(GUI_OPTIONS_SAVE_GAME_BUTTON);
@@ -387,7 +388,7 @@ void OptionsState::CreateOptionsGUI()
 	m_gameplayElementIds.clear();
 	y = contentTop;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_LABEL, g_SmallFont.get(), "Combat Style:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_LABEL, g_SmallFont.get(), Localization::GetUiText("Combat Style:"), x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_LABEL);
 
@@ -396,40 +397,40 @@ void OptionsState::CreateOptionsGUI()
 
 	m_Gui->AddRadioButton(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL, x, y, 10, 10, 1, 1, WHITE, kCombatRadioGroup, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL);
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL_LABEL, g_SmallFont.get(), "Original", x + 16, y - 1, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL_LABEL, g_SmallFont.get(), Localization::GetUiText("Original"), x + 16, y - 1, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL_LABEL);
 
 	y += 18;
 	m_Gui->AddRadioButton(GUI_OPTIONS_COMBAT_STYLE_RTWP, x, y, 10, 10, 1, 1, WHITE, kCombatRadioGroup, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_RTWP);
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_RTWP_LABEL, g_SmallFont.get(), "Real-Time-Pause", x + 16, y - 1, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_RTWP_LABEL, g_SmallFont.get(), Localization::GetUiText("Real-Time-Pause"), x + 16, y - 1, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_RTWP_LABEL);
 
 	y += 18;
 	m_Gui->AddRadioButton(GUI_OPTIONS_COMBAT_STYLE_TURN, x, y, 10, 10, 1, 1, WHITE, kCombatRadioGroup, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_TURN);
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_TURN_LABEL, g_SmallFont.get(), "Turn-Based", x + 16, y - 1, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_TURN_LABEL, g_SmallFont.get(), Localization::GetUiText("Turn-Based"), x + 16, y - 1, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_TURN_LABEL);
 
 	y += 28;
 	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_AUTO_START_LABEL, g_SmallFont.get(),
-	                   "Auto-start combat on aggro:", x, y, 0, 0,
+	                   Localization::GetUiText("Auto-start combat on aggro:"), x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_AUTO_START_LABEL);
 	GuiCheckBox* autoStartBox = m_Gui->AddCheckBox(
-		GUI_OPTIONS_COMBAT_AUTO_START_CHECKBOX, 320, y, 10, 10, 1, 1, GRAY, 0, true);
+		GUI_OPTIONS_COMBAT_AUTO_START_CHECKBOX, 345, y, 10, 10, 1, 1, GRAY, 0, true);
 	autoStartBox->m_Selected = GetCombatAutoStartOnAggro();
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_AUTO_START_CHECKBOX);
 
 	// Footer (always visible)
 	y = 240;
-	m_Gui->AddStretchButton(GUI_OPTIONS_BACK_TO_GAME_BUTTON, 260, y, 50, "Back",
+	m_Gui->AddStretchButton(GUI_OPTIONS_BACK_TO_GAME_BUTTON, 255, y, 60, Localization::GetUiText("Back"),
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
-	m_Gui->AddStretchButton(GUI_OPTIONS_QUIT_GAME_BUTTON, 320, y, 50, "Quit",
+	m_Gui->AddStretchButton(GUI_OPTIONS_QUIT_GAME_BUTTON, 325, y, 60, Localization::GetUiText("Quit"),
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 

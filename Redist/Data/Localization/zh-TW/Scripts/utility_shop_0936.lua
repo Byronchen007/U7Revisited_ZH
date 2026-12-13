@@ -1,0 +1,44 @@
+--- Best guess: Manages a shop dialogue for purchasing potions (e.g., healing, invisibility), handling item selection, pricing, and inventory checks with quantity prompts.
+function utility_shop_0936()
+    start_conversation()
+    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_0010, var_0011, var_0012
+
+    save_answers()
+    var_0000 = true
+    var_0001 = {"再看看", "毒藥", "解毒", "照明", "催眠", "防護", "隱形", "治癒", "甦醒"}
+    var_0002 = 340
+    var_0003 = {359, 3, 2, 6, 0, 5, 7, 1, 4}
+    var_0004 = {0, 15, 150, 50, 15, 150, 100, 150, 30}
+    var_0005 = {"", "a ", "a ", "an ", "a ", "a ", "an ", "a ", "an "}
+    var_0006 = 0
+    var_0007 = " 每瓶藥水"
+    var_0008 = 1
+    add_dialogue("「閣下想買些什麼？」")
+    while var_0000 do
+        var_0009 = utility_select_option_index_1036(var_0001)
+        if var_0009 == 1 then
+            add_dialogue("「好的。」")
+            var_0000 = false
+        else
+            var_0010 = utility_shop_1051(var_0007, var_0004[var_0009], var_0006, var_0001[var_0009], var_0005[var_0009])
+            var_0011 = 0
+            add_dialogue("^" .. var_0010 .. " 你還想進行交易嗎？")
+            var_0012 = ask_yes_no()
+            if var_0012 then
+                add_dialogue("「閣下想要幾瓶？」")
+                var_0011 = utility_shop_1016(false, 1, 20, var_0004[var_0009], var_0008, var_0003[var_0009], var_0002)
+            end
+            if var_0011 == 1 then
+                add_dialogue("「成交！」")
+            elseif var_0011 == 2 then
+                add_dialogue("「你根本帶不動那麼多東西！」")
+            elseif var_0011 == 3 then
+                add_dialogue("「你的金幣不足以購買此物！」")
+            end
+            add_dialogue("「還需要其他東西嗎？」")
+            var_0000 = ask_yes_no()
+        end
+    end
+    restore_answers()
+    return
+end

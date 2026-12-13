@@ -7,6 +7,7 @@
 #include <unordered_set>
 
 #include "U7Globals.h"
+#include "Geist/Localization.h"
 #include "U7UsecodeArgs.h"
 #include "Geist/ScriptingSystem.h"
 #include "Geist/StateMachine.h"
@@ -573,8 +574,8 @@ static int LuaAskYesNo(lua_State *L)
         step.dialog = "";
     }
 
-    step.answers.push_back("Yes");
-    step.answers.push_back("No");
+    step.answers.push_back(Localization::GetUiText("yes", "Yes"));
+    step.answers.push_back(Localization::GetUiText("no", "No"));
     step.npcId = 0;
     step.frame = 0;
     g_ConversationState->AddStep(step);
@@ -1938,11 +1939,11 @@ static int LuaGetLordOrLady(lua_State *L)
     int lord_or_lady = 0; // TODO: g_Player->GetLordOrLady()
     if (g_Player->GetIsMale())
     {
-        lua_pushstring(L, "Milord");
+        lua_pushstring(L, Localization::GetUiText("milord", "Milord").c_str());
     }
     else
     {
-        lua_pushstring(L, "Milady");
+        lua_pushstring(L, Localization::GetUiText("milady", "Milady").c_str());
     }
     return 1;
 }
@@ -6595,7 +6596,7 @@ static int LuaUseObject(lua_State *L)
         if (obj->IsLocked())
         {
             if (g_mainState)
-                g_mainState->Bark(obj, "Locked");
+                g_mainState->Bark(obj, Localization::GetUiText("Locked", "Locked"));
             lua_pushboolean(L, 0);
             return 1;
         }

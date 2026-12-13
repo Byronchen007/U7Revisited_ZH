@@ -13,9 +13,12 @@
 #include "Geist/ResourceManager.h"
 #include "Geist/StateMachine.h"
 #include "Geist/Config.h"
+#include "Geist/Localization.h"
 #include "Geist/ScriptingSystem.h"
 #include "Geist/SoundSystem.h"
 #include "Geist/Logging.h"
+#include "Geist/PixelUpscaler.h"
+#include "Geist/RealisticMaterials.h"
 #include "U7Globals.h"
 #include "U7Object.h"
 #include "ShapeData.h"
@@ -7901,6 +7904,8 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	// Character-sheet art for the other actions. Only with a sheet's walk strip.
 	// NPCs keep theirs in NPCData; monsters on the object.
 	const NpcActionTextures& sheetSource = m_NPCData ? m_NPCData->m_sheetActionTextures : m_sheetActionTextures;
+	const bool isRealisticSheet = uprightSheet && sheetSource.isRealisticSheet;
+	const float realisticLogicalCell = sheetSource.logicalCellPixels;
 	const NpcActionTextures* sheets = (uprightSheet && sheetSource.valid) ? &sheetSource : nullptr;
 	auto sheetTexture = [&](NpcAnimAction action, int phase) -> Texture*
 	{
@@ -7967,6 +7972,19 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		billboardAngle = 0.0f;
 		drawingUprightSheet = true;
 	}
+	// 真人寫實圖集模式下，遇到戰鬥就緒、攻擊、坐下、施法等未單獨製作動作條之動作時，維持使用真人行走幀而不退回 1992 像素圖
+	else if (isRealisticSheet && !(poseOverride && IsSleepingPose()) &&
+	         walkTextures.size() > static_cast<size_t>(finalAngle) && !walkTextures[finalAngle].empty())
+	{
+		const int framerate = 200;
+		const int frameCount = int(walkTextures[finalAngle].size());
+		legacyPhase = (int(GetTime() * 1000) / framerate) % frameCount;
+		if ((!m_isMoving && m_npcAnimAction == NpcAnimAction::Stand) || (g_mainState && g_mainState->m_paused))
+			legacyPhase = 0;
+		finalTexture = walkTextures[finalAngle][legacyPhase];
+		billboardAngle = 0.0f;
+		drawingUprightSheet = true;
+	}
 	// Pose override (sleeping, sitting, knocked out) — the shape's own frame.
 	else if (poseOverride)
 	{
@@ -8028,8 +8046,17 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		// Width per pixel relative to height; the sheet art reads thin at 1:1.
 		constexpr float kSheetWidthRatio = 0.875f;
 		const float aspect = float(finalTexture->width) / float(finalTexture->height);
-		dims.y = float(finalTexture->height) / kSheetPixelsPerTile;
-		dims.x = dims.y * aspect * kSheetWidthRatio;
+		if (isRealisticSheet && realisticLogicalCell > 1.0f)
+		{
+			// 高清真人圖集採用真實邏輯畫布高度與 1:1 自然人體比例（不壓窄）
+			dims.y = realisticLogicalCell / kSheetPixelsPerTile;
+			dims.x = dims.y * aspect;
+		}
+		else
+		{
+			dims.y = float(finalTexture->height) / kSheetPixelsPerTile;
+			dims.x = dims.y * aspect * kSheetWidthRatio;
+		}
 		dims.z = 1.0f;
 		// DrawBillboardPro origin {0,0} is the billboard center; lift by half height
 		// so the bottom of the sprite (the ground line of every sheet) sits at m_Pos.
@@ -8039,12 +8066,15 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	{
 		// Lie-frame cels are short. Origin {0,0} is the quad center, so half the
 		// cel height puts the lowest pixel on the feet instead of at chest height.
-		dims = { float(finalTexture->width) / 8.0f, float(finalTexture->height) / 8.0f, 1 };
+		// 若來源為高清放大貼圖，需還原邏輯 1x 像素寬高再除以 8.0f
+		const float texScale = static_cast<float>(PixelUpscaler::EffectiveScale(finalTexture->width, finalTexture->height, PixelUpscaler::GetScale()));
+		dims = { (float(finalTexture->width) / texScale) / 8.0f, (float(finalTexture->height) / texScale) / 8.0f, 1 };
 		finalPos.y += dims.y * 0.5f;
 	}
 	else
 	{
-		dims = { float(finalTexture->width) / 8.0f, float(finalTexture->height) / 8.0f, 1 };
+		const float texScale = static_cast<float>(PixelUpscaler::EffectiveScale(finalTexture->width, finalTexture->height, PixelUpscaler::GetScale()));
+		dims = { (float(finalTexture->width) / texScale) / 8.0f, (float(finalTexture->height) / texScale) / 8.0f, 1 };
 		finalPos.y += m_shapeData->m_Dims.y * .62f;
 	}
 	// Flying creatures (Swarm insects, etc.): hover near waist height; shadow stays on ground.
@@ -8104,11 +8134,13 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		if (Vector3LengthSqr(away) > 0.0001f)
 			shadowFeet = Vector3Add(shadowFeet, Vector3Scale(Vector3Normalize(away), kUprightShadowBack));
 	}
+	const bool use3DCharacters = RealisticMaterials::IsCharactersReady();
 	const Vector3 shadowPos = FlatUnderFeetOrigin(shadowFeet, kDropShadowScale, 0.02f);
 	SetMaterialTexture(&g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel().materials[0], MATERIAL_MAP_DIFFUSE, *g_ResourceManager->GetTexture("Images/dropshadow.png"));
 	Color shadowTint = BLACK;
+	const float contactShadowMul = use3DCharacters ? 0.55f : 1.0f;
 	shadowTint.a = static_cast<unsigned char>(std::clamp(
-		static_cast<int>(std::lround(255.0f * viewFade)), 0, 255));
+		static_cast<int>(std::lround(255.0f * viewFade * contactShadowMul)), 0, 255));
 	if (IsInvisible())
 	{
 		shadowTint.a = static_cast<unsigned char>((static_cast<int>(shadowTint.a) * 70) / 255);
@@ -8117,12 +8149,25 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	DrawModel(g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel(), shadowPos, kDropShadowScale, shadowTint);
 	rlEnableDepthMask();
 
+	// 即時動態 3D 人形投射地面陰影
+	if (use3DCharacters && finalTexture != nullptr)
+	{
+		const float shadowHeight = (poseOverride && IsSleepingPose()) ? 0.0f : m_drawHeightOffset;
+		RealisticMaterials::DrawRealisticCharacterShadow(
+			*finalTexture,
+			m_Pos,
+			shadowHeight,
+			Vector2{ dims.x, dims.y },
+			billboardAngle,
+			drawingUprightSheet,
+			viewFade,
+			IsInvisible());
+	}
+
 	// Locked first-person: draw the ground shadow only — the walk billboard would
 	// fill the view (blonde Avatar hair band when looking up).
 	if (g_firstPersonEnabled && IsCameraLocked() && m_ID == g_cameraLockObjectId)
 		return;
-
-	BeginShaderMode(g_alphaDiscard);
 
 	int cellx = 0, celly = 0;
 	Color lighting = g_Terrain
@@ -8150,9 +8195,27 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	ApplyFirstPersonViewFade(lighting, m_Pos);
 	ApplyInvisibilityGhostTint(lighting);
 
-	DrawBillboardPro(g_camera, *finalTexture, Rectangle{ 0, 0, float(finalTexture->width), float(finalTexture->height) }, finalPos, Vector3{ 0, 1, 0 },
-		Vector2{ dims.x, dims.y }, Vector2{ 0, 0 }, billboardAngle, lighting);
-	EndShaderMode();
+	if (use3DCharacters && finalTexture != nullptr)
+	{
+		const bool breathe = !m_isMoving && !(poseOverride && IsSleepingPose()) &&
+			!(g_mainState && g_mainState->m_paused) && !GetIsDead();
+		RealisticMaterials::DrawRealisticCharacter3D(
+			g_camera,
+			*finalTexture,
+			finalPos,
+			Vector2{ dims.x, dims.y },
+			billboardAngle,
+			lighting,
+			breathe,
+			static_cast<float>(m_ID) * 1.37f);
+	}
+	else
+	{
+		BeginShaderMode(g_alphaDiscard);
+		DrawBillboardPro(g_camera, *finalTexture, Rectangle{ 0, 0, float(finalTexture->width), float(finalTexture->height) }, finalPos, Vector3{ 0, 1, 0 },
+			Vector2{ dims.x, dims.y }, Vector2{ 0, 0 }, billboardAngle, lighting);
+		EndShaderMode();
+	}
 
 	// Casting glow outside alphaDiscard: 859 frames are tiny; linear filter + 0.5
 	// alpha cutoff was discarding almost every stretched sample.
@@ -9956,7 +10019,17 @@ void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 		}
 		else
 		{
-			dims = Vector3{ float(m_shapeData->m_texture->width) / 8.0f, 0, float(m_shapeData->m_texture->height) / 8.0f };
+			const Vector3 effScale = m_shapeData->GetEffectiveWorldScaling();
+			dims = Vector3{
+				(float(m_shapeData->m_texture->width) / 8.0f) * effScale.x,
+				0,
+				(float(m_shapeData->m_texture->height) / 8.0f) * effScale.z
+			};
+			if (m_ObjectType == 641 || (IsSerpentIsleMode() && m_ObjectType == 485))
+			{
+				// 提高地上鑰匙（Shape 641）與巨蛇之島鑰匙圈（Shape 485）3D 滑鼠拾取射線的垂直命中厚度
+				dims.y = std::max(dims.y, 0.25f);
+			}
 		}
 		boundingBoxAnchorPoint = Vector3Add(m_Pos, Vector3{ -dims.x + 1, 0, -dims.z + 1 });
 	}
@@ -11395,7 +11468,7 @@ void U7Object::DrawCastingFramesOverlay(Vector3 finalPos, Vector2 bodyDims, floa
 
 	(void)lighting;
 	Color glow = WHITE;
-	SetTextureFilter(*tex, TEXTURE_FILTER_POINT);
+	SetTextureFilter(*tex, PixelUpscaler::GetScale() > 1 ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
 
 	rlDisableDepthTest();
 	rlDisableDepthMask();
@@ -11830,7 +11903,7 @@ bool U7Object::FireUsecodeAttack()
 		{
 			if (g_Player && g_Player->NPCIDInParty(m_NPCID))
 			{
-				AddConsoleString("Out of range", RED);
+				AddConsoleString(Localization::GetUiText("Out of range"), RED);
 			}
 			return false;
 		}
@@ -11861,7 +11934,7 @@ bool U7Object::FireUsecodeAttack()
 		if (tileDist > 30)
 		{
 			if (g_Player && g_Player->NPCIDInParty(m_NPCID))
-				AddConsoleString("Out of range", RED);
+				AddConsoleString(Localization::GetUiText("Out of range"), RED);
 			return false;
 		}
 		damage = 0;
@@ -12639,7 +12712,7 @@ bool U7Object::AddObjectToInventory(int objectid)
 		if (child->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER
 			|| (child->m_UnitType == UnitTypes::UNIT_TYPE_NPC && !child->IsDeathStatus()))
 		{
-			AddConsoleString("That will not fit.", RED);
+			AddConsoleString(Localization::GetUiText("That will not fit."), RED);
 			return false;
 		}
 
@@ -12647,7 +12720,7 @@ bool U7Object::AddObjectToInventory(int objectid)
 		// NPC inventory still accepts them so they can be held in hand.
 		if (child->m_ObjectType == 701 && IsTfaContainerShape(m_objectData))
 		{
-			AddConsoleString("Cannot put lit torch in a container.", RED);
+			AddConsoleString(Localization::GetUiText("Cannot put lit torch in a container."), RED);
 			return false;
 		}
 

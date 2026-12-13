@@ -60,6 +60,8 @@ struct NpcActionTextures
 {
 	std::array<std::array<std::vector<Texture*>, 8>, static_cast<std::size_t>(NpcAnimAction::COUNT)> textures{};
 	bool valid = false;
+	float logicalCellPixels = 0.0f; // 高清寫實覆蓋圖對應的原版邏輯畫布尺寸，用於維持角色真實世界身高
+	bool isRealisticSheet = false;  // true 表示此角色已載入 Data/RealisticCharacters/ 寫實真人圖集
 };
 
 inline int NpcFrameIndex(NpcFrameFacing facing, NpcFramePose pose)

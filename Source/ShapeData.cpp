@@ -10,6 +10,8 @@
 #include "glad.h"
 
 #include "Geist/Globals.h"
+#include "Geist/PixelUpscaler.h"
+#include "Geist/RealisticMaterials.h"
 #include "Geist/ResourceManager.h"
 #include "Geist/Config.h"
 #include "Geist/Engine.h"
@@ -22,10 +24,18 @@ using namespace std;
 
 namespace
 {
-	// Flag cloth shapes — instance yaw from weather wind (mast 713 excluded).
+	// 旗布形狀（僅適用於黑月之門；巨蛇之島 248 為黃金安卡號船頭，不可當成旗布繞柱旋轉）
 	bool IsFlagClothShape(int shape)
 	{
+		if (IsSerpentIsleMode())
+			return false;
 		return shape == 222 || shape == 232 || shape == 248;
+	}
+
+	// 巨蛇之島專屬鑰匙圈形狀（黑月之門 485 為 highwayman NPC，必須隔離）
+	bool IsSiKeyRingShape(int shape)
+	{
+		return IsSerpentIsleMode() && shape == 485;
 	}
 
 	// Bed covers (696/1011 frames 3-16) are cut out of a texture whose alpha is
@@ -34,6 +44,8 @@ namespace
 	// (the sleeper, the bed). Draw them as alpha cutouts instead.
 	bool IsBedCoverMesh(int shape, int frame)
 	{
+		if (IsSerpentIsleMode())
+			return false;
 		return (shape == 696 || shape == 1011) && frame >= 3 && frame <= 16;
 	}
 
@@ -311,8 +323,29 @@ void ShapeData::SetIndexTexture(Image indexImage)
 		UnloadTexture(m_indexTexture);
 		m_indexTexture = { 0 };
 	}
-	m_indexTexture = LoadTextureFromImage(indexImage);
+	m_indexLogicalWidth = indexImage.width;
+	m_indexLogicalHeight = indexImage.height;
+
+	// 對調色盤索引圖執行嚴格無混色 Scale2x/Scale4x 放大並維持 POINT 取樣，保持調色盤動畫零破色
+	if (PixelUpscaler::GetScale() > 1 && indexImage.width > 1 && indexImage.height > 1)
+	{
+		Image upscaledIdx = PixelUpscaler::UpscaleIndexMap(indexImage, PixelUpscaler::GetScale());
+		if (upscaledIdx.data != nullptr)
+		{
+			m_indexTexture = LoadTextureFromImage(upscaledIdx);
+			UnloadImage(upscaledIdx);
+		}
+		else
+		{
+			m_indexTexture = LoadTextureFromImage(indexImage);
+		}
+	}
+	else
+	{
+		m_indexTexture = LoadTextureFromImage(indexImage);
+	}
 	SetTextureFilter(m_indexTexture, TEXTURE_FILTER_POINT);
+	SetTextureWrap(m_indexTexture, TEXTURE_WRAP_CLAMP);
 	m_hasPaletteAnim = (m_indexTexture.id > 0);
 	UnloadImage(indexImage);
 }
@@ -462,17 +495,71 @@ Vector3 ShapeData::GetFlatModelPosition(const Vector3& objectPos) const
 	};
 }
 
+float ShapeData::GetInventoryIconScale() const
+{
+	// 鑰匙物件（Shape 641）原版點陣過於細小（約 8x5 像素），在背包與箱櫃中統一放大 2 倍
+	if (m_shape == 641)
+	{
+		return 2.0f;
+	}
+	// 巨蛇之島鑰匙圈（Shape 485）原圖 16x13，放大 1.5 倍與鑰匙視覺協調且不溢出欄位
+	if (IsSiKeyRingShape(m_shape))
+	{
+		return 1.5f;
+	}
+	return 1.0f;
+}
+
+void ShapeData::GetInventoryIconSize(float& outW, float& outH) const
+{
+	const float iconScale = GetInventoryIconScale();
+	if (m_texture != nullptr && m_texture->width > 0 && m_texture->height > 0)
+	{
+		outW = static_cast<float>(m_texture->width) * iconScale;
+		outH = static_cast<float>(m_texture->height) * iconScale;
+		return;
+	}
+	if (m_indexLogicalWidth > 0 && m_indexLogicalHeight > 0)
+	{
+		outW = static_cast<float>(m_indexLogicalWidth) * iconScale;
+		outH = static_cast<float>(m_indexLogicalHeight) * iconScale;
+		return;
+	}
+	outW = 16.0f * iconScale;
+	outH = 16.0f * iconScale;
+}
+
+Vector3 ShapeData::GetEffectiveWorldScaling() const
+{
+	if (m_shape == 641)
+	{
+		// Frame 0 的 3D 金鑰匙模型放大 1.75 倍，其餘平面鑰匙放大 2 倍以提高場景辨識度
+		const float factor = (m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH ||
+		                      m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
+		                         ? 1.75f
+		                         : 2.0f;
+		return Vector3{ m_Scaling.x * factor, m_Scaling.y * factor, m_Scaling.z * factor };
+	}
+	if (IsSiKeyRingShape(m_shape))
+	{
+		// 巨蛇之島鑰匙圈在世界中同步放大 1.5 倍以提高地上辨識度
+		return Vector3{ m_Scaling.x * 1.5f, m_Scaling.y * 1.5f, m_Scaling.z * 1.5f };
+	}
+	return m_Scaling;
+}
+
 void ShapeData::GetFlatDrawTransform(const Vector3& pos, float angle, Vector3 scaling,
                                      Vector3& outPos, Vector3& outScale, float& outRotation) const
 {
 	outPos = GetFlatModelPosition(pos);
 
+	const Vector3 effScale = GetEffectiveWorldScaling();
 	// Planar size: texture dims × shape tweak scale × per-draw scale.
 	// Y scale is unused for thickness (plane stays flat); editor W→X, D→Z.
 	outScale = Vector3{
-		m_Dims.x * m_Scaling.x * scaling.x,
+		m_Dims.x * effScale.x * scaling.x,
 		1.0f,
-		m_Dims.z * m_Scaling.z * scaling.z
+		m_Dims.z * effScale.z * scaling.z
 	};
 
 	// flat.obj spans z in [-scale.z, 0] from the model origin (texture bottom-left).
@@ -497,10 +584,11 @@ void ShapeData::GetCenteredFlatTransform(const Vector3& pos, Vector3 scaling,
 	y += 0.12f;
 	y += m_TweakPos.y;
 
+	const Vector3 effScale = GetEffectiveWorldScaling();
 	outScale = Vector3{
-		m_Dims.x * m_Scaling.x * scaling.x,
+		m_Dims.x * effScale.x * scaling.x,
 		1.0f,
-		m_Dims.z * m_Scaling.z * scaling.z
+		m_Dims.z * effScale.z * scaling.z
 	};
 	// flat.obj covers x [0, scale.x] and z [-scale.z, 0]. Center that on pos.
 	outPos = Vector3{
@@ -973,7 +1061,7 @@ void ShapeData::SafeAndSane()
 
 	if (m_topTextureRect.y + m_topTextureRect.height > textureToUse->height)
 	{
-		m_topTextureRect.y = textureToUse->height - m_topTextureRect.y;
+		m_topTextureRect.y = textureToUse->height - m_topTextureRect.height;
 	}
 
 	if (m_frontTextureRect.x + m_frontTextureRect.width > textureToUse->width)
@@ -1106,9 +1194,10 @@ void ShapeData::UpdateTextures()
 				break;
 		}
 
-		if (offset == source->width)
+		if (m_frontTextureRect.x + offset >= source->width)
 		{
-			//  There were no pixels to copy on this line
+			//  此列無不透明像素可複製，推進垂直計數以維持對齊並跳過繪製
+			++counter;
 			continue;
 		}
 
@@ -1142,9 +1231,10 @@ void ShapeData::UpdateTextures()
 				break;
 		}
 
-		if (offset == source->height)
+		if (m_rightTextureRect.y + offset >= source->height)
 		{
-			//  There were no pixels to copy on this line
+			//  此行無不透明像素可複製，推進水平計數以維持對齊並跳過繪製
+			++counter;
 			continue;
 		}
 
@@ -1341,7 +1431,7 @@ BoundingBox ShapeData::GetAsFlatBoundingBox(const Vector3& pos, float height, Ve
 	if (hasRgb)
 		m_Dims = Vector3{ float(m_texture->width) / 8.0f, 0.0f, float(m_texture->height) / 8.0f };
 	else
-		m_Dims = Vector3{ float(m_indexTexture.width) / 8.0f, 0.0f, float(m_indexTexture.height) / 8.0f };
+		m_Dims = Vector3{ float(m_indexLogicalWidth) / 8.0f, 0.0f, float(m_indexLogicalHeight) / 8.0f };
 
 	Vector3 finalPos{};
 	Vector3 flatScaling{};
@@ -1421,6 +1511,7 @@ bool ShapeData::GetMeshWorldBounds(const Vector3& pos, BoundingBox& out)
 		return false;
 
 	const BoundingBox local = GetModelBoundingBox(m_customMesh->GetModel());
+	const Vector3 effScale = GetEffectiveWorldScaling();
 	const Vector3 origin = Vector3Add(pos, m_TweakPos);
 	const float t = m_rotation * DEG2RAD;
 	out.min = Vector3{ 1e30f, 1e30f, 1e30f };
@@ -1428,9 +1519,9 @@ bool ShapeData::GetMeshWorldBounds(const Vector3& pos, BoundingBox& out)
 	for (int i = 0; i < 8; ++i)
 	{
 		const Vector3 c{
-			((i & 1) ? local.max.x : local.min.x) * m_Scaling.x,
-			((i & 2) ? local.max.y : local.min.y) * m_Scaling.y,
-			((i & 4) ? local.max.z : local.min.z) * m_Scaling.z
+			((i & 1) ? local.max.x : local.min.x) * effScale.x,
+			((i & 2) ? local.max.y : local.min.y) * effScale.y,
+			((i & 4) ? local.max.z : local.min.z) * effScale.z
 		};
 		// DrawModelEx's turn about +Y: x' = x cos + z sin, z' = -x sin + z cos.
 		const Vector3 w{
@@ -1449,7 +1540,7 @@ Vector2 ShapeData::GetFlatSize() const
 	if (m_texture != nullptr && m_texture->m_Texture.id > 0)
 		return Vector2{ float(m_texture->width) / 8.0f, float(m_texture->height) / 8.0f };
 	if (m_hasPaletteAnim && m_indexTexture.id > 0)
-		return Vector2{ float(m_indexTexture.width) / 8.0f, float(m_indexTexture.height) / 8.0f };
+		return Vector2{ float(m_indexLogicalWidth) / 8.0f, float(m_indexLogicalHeight) / 8.0f };
 	return Vector2{ 0.0f, 0.0f };
 }
 
@@ -1489,7 +1580,7 @@ void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, boo
 	if (hasRgb)
 		m_Dims = Vector3{ float(m_texture->width) / 8.0f, 0.0f, float(m_texture->height) / 8.0f };
 	else
-		m_Dims = Vector3{ float(m_indexTexture.width) / 8.0f, 0.0f, float(m_indexTexture.height) / 8.0f };
+		m_Dims = Vector3{ float(m_indexLogicalWidth) / 8.0f, 0.0f, float(m_indexLogicalHeight) / 8.0f };
 
 	Vector3 finalPos{};
 	Vector3 flatScaling{};
@@ -1518,11 +1609,12 @@ void ShapeData::DrawMeshId(const Vector3& pos, float angle, Color idColor, Vecto
 	if (!g_meshOutlineSystemReady)
 		return;
 
+	const Vector3 effScale = GetEffectiveWorldScaling();
 	Vector3 finalPos = Vector3Add(pos, m_TweakPos);
 	Vector3 finalScale = Vector3{
-		m_Scaling.x * scaling.x,
-		m_Scaling.y * scaling.y,
-		m_Scaling.z * scaling.z
+		effScale.x * scaling.x,
+		effScale.y * scaling.y,
+		effScale.z * scaling.z
 	};
 	// Match the color-pass custom-mesh draw (shape m_rotation + flag cloth yaw).
 	float yaw = m_rotation;
@@ -1627,19 +1719,37 @@ void ShapeData::DrawInventoryIcon(int x, int y, Color tint)
 	}
 
 	// GPU palette path: index map R channel + g_paletteTexture LUT (same as flats/billboards).
-	// Covers gems, fire, water, etc. even when world draw type is cuboid/mesh.
+	// 來源矩形使用實際 GPU 紋理尺寸，目標矩形依據 GetInventoryIconSize 保留邏輯大小（並套用鑰匙放大）
 	if (m_hasPaletteAnim && g_paletteSystemReady && m_indexTexture.id > 0)
 	{
+		float lw = 0.0f;
+		float lh = 0.0f;
+		GetInventoryIconSize(lw, lh);
 		BeginShaderMode(g_paletteShader);
 		BindPaletteShader();
-		DrawTexture(m_indexTexture, x, y, tint);
+		DrawTexturePro(
+			m_indexTexture,
+			Rectangle{ 0, 0, static_cast<float>(m_indexTexture.width), static_cast<float>(m_indexTexture.height) },
+			Rectangle{ static_cast<float>(x), static_cast<float>(y), lw, lh },
+			Vector2{ 0, 0 },
+			0.0f,
+			tint);
 		EndShaderMode();
 		return;
 	}
 
-	if (m_texture != nullptr)
+	if (m_texture != nullptr && m_texture->m_Texture.id > 0)
 	{
-		DrawTexture(m_texture->m_Texture, x, y, tint);
+		float lw = 0.0f;
+		float lh = 0.0f;
+		GetInventoryIconSize(lw, lh);
+		DrawTexturePro(
+			m_texture->m_Texture,
+			Rectangle{ 0, 0, static_cast<float>(m_texture->m_Texture.width), static_cast<float>(m_texture->m_Texture.height) },
+			Rectangle{ static_cast<float>(x), static_cast<float>(y), lw, lh },
+			Vector2{ 0, 0 },
+			0.0f,
+			tint);
 	}
 }
 
@@ -1671,6 +1781,10 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		thisPos = Vector3Add(thisPos, Vector3{ -m_Dims.x + 1, 0, -m_Dims.z + 1 });
 
 		SetMaterialTexture(&g_CuboidModel.get()->materials[0], MATERIAL_MAP_DIFFUSE, m_cuboidTexture->m_Texture);
+		if (RealisticMaterials::IsReady())
+		{
+			SetMaterialTexture(&g_CuboidModel.get()->materials[0], MATERIAL_MAP_SPECULAR, RealisticMaterials::GetMaterialAtlas());
+		}
 		UpdateTextureCoordinates();
 
 		// Per-face lighting (or flat `color` on every face). colDiffuse stays white
@@ -1718,6 +1832,10 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			const Texture2D prevNormal = mat.maps[MATERIAL_MAP_NORMAL].texture;
 
 			mat.shader = litShader;
+			const float flatRealMode = RealisticMaterials::IsReady()
+				? RealisticMaterials::GetFlatRealisticModeForShape(m_shape, IsSerpentIsleMode())
+				: 0.0f;
+			RealisticMaterials::SetFlatShaderRealisticMode(litShader, flatRealMode);
 			if (paletteArt)
 			{
 				mat.maps[MATERIAL_MAP_DIFFUSE].texture = m_indexTexture;
@@ -1726,6 +1844,11 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			else
 			{
 				mat.maps[MATERIAL_MAP_DIFFUSE].texture = m_texture->m_Texture;
+				if (flatRealMode > 0.5f)
+				{
+					// 綁定 2x4 真實材質圖集至 texture1 (MATERIAL_MAP_SPECULAR 槽位) 供寫實地表融合
+					mat.maps[MATERIAL_MAP_SPECULAR].texture = RealisticMaterials::GetMaterialAtlas();
+				}
 			}
 			mat.maps[MATERIAL_MAP_NORMAL].texture = g_Terrain->m_lightTexture;
 			g_Terrain->SetFlatLightUniforms(litShader);
@@ -1824,9 +1947,10 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		const float billboardAngle = 315.0f + m_rotation;
 
 		// W/H scale tweaks (D unused for upright billboards).
+		const Vector3 effScale = GetEffectiveWorldScaling();
 		const Vector2 billboardSize = {
-			m_Dims.x * m_Scaling.x * scaling.x,
-			m_Dims.y * m_Scaling.y * scaling.y
+			m_Dims.x * effScale.x * scaling.x,
+			m_Dims.y * effScale.y * scaling.y
 		};
 
 		if (m_hasPaletteAnim && g_paletteSystemReady)
@@ -1850,6 +1974,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 	case ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH:
 	case ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER:
 	{
+		const Vector3 effScale = GetEffectiveWorldScaling();
 		// Most custom meshes ignore object angle (shape m_rotation only). Flag
 		// cloth 222/232/248: yaw about FlagBone00 hinge (post-Decenter local);
 		// mast 713 excluded.
@@ -1858,7 +1983,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		if (IsFlagClothShape(m_shape))
 		{
 			yaw += angle;
-			drawPos = FlagHingeDrawPos(pos, finalPos, yaw, m_customMesh, m_Scaling);
+			drawPos = FlagHingeDrawPos(pos, finalPos, yaw, m_customMesh, effScale);
 		}
 
 		if (m_customMesh->CanApplySkeletalAnimation())
@@ -1974,9 +2099,9 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			}
 		};
 
-		// Model-space transform matching DrawModelEx(drawPos, +Y, yaw, m_Scaling).
+		// Model-space transform matching DrawModelEx(drawPos, +Y, yaw, effScale).
 		auto makeModelTransform = [&]() {
-			Matrix matScale = MatrixScale(m_Scaling.x, m_Scaling.y, m_Scaling.z);
+			Matrix matScale = MatrixScale(effScale.x, effScale.y, effScale.z);
 			Matrix matRotation = MatrixRotate(Vector3{ 0, 1, 0 }, yaw * DEG2RAD);
 			Matrix matTranslation = MatrixTranslate(drawPos.x, drawPos.y, drawPos.z);
 			Matrix local = MatrixMultiply(MatrixMultiply(matScale, matRotation), matTranslation);
@@ -1990,7 +2115,10 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 				// blend nothing. Palette-bound materials keep the palette shader.
 				const bool cutout = matBackup.empty() && g_alphaDiscard.id > 0 &&
 					IsBedCoverMesh(m_shape, m_frame);
+				const bool useRealisticMesh = !cutout && matBackup.empty() &&
+					RealisticMaterials::IsReady() && RealisticMaterials::GetModelShader().id > 0;
 				std::vector<Shader> cutoutBackup;
+				std::vector<Texture2D> specBackup;
 				if (cutout)
 				{
 					cutoutBackup.resize(static_cast<size_t>(std::max(0, model.materialCount)));
@@ -2005,13 +2133,36 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 						SetShaderValue(g_alphaDiscard, g_alphaDiscardCutoffLoc, &cutoff, SHADER_UNIFORM_FLOAT);
 					}
 				}
+				else if (useRealisticMesh)
+				{
+					cutoutBackup.resize(static_cast<size_t>(std::max(0, model.materialCount)));
+					specBackup.resize(static_cast<size_t>(std::max(0, model.materialCount)));
+					RealisticMaterials::SetModelShaderMode(0.0f, 0.5f);
+					const Shader realShader = RealisticMaterials::GetModelShader();
+					const Texture2D realAtlas = RealisticMaterials::GetMaterialAtlas();
+					for (int mi = 0; mi < model.materialCount; ++mi)
+					{
+						cutoutBackup[static_cast<size_t>(mi)] = model.materials[mi].shader;
+						specBackup[static_cast<size_t>(mi)] = model.materials[mi].maps[MATERIAL_MAP_SPECULAR].texture;
+						model.materials[mi].shader = realShader;
+						model.materials[mi].maps[MATERIAL_MAP_SPECULAR].texture = realAtlas;
+					}
+				}
 
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, color);
 
 				if (cutout)
 				{
 					for (int mi = 0; mi < model.materialCount; ++mi)
 						model.materials[mi].shader = cutoutBackup[static_cast<size_t>(mi)];
+				}
+				else if (useRealisticMesh)
+				{
+					for (int mi = 0; mi < model.materialCount; ++mi)
+					{
+						model.materials[mi].shader = cutoutBackup[static_cast<size_t>(mi)];
+						model.materials[mi].maps[MATERIAL_MAP_SPECULAR].texture = specBackup[static_cast<size_t>(mi)];
+					}
 				}
 				restoreMaterials();
 				return;
@@ -2096,7 +2247,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 					float solidCutoff = kU7GlassOpaqueCutoff;
 					SetShaderValue(g_alphaDiscard, g_alphaDiscardCutoffLoc, &solidCutoff, SHADER_UNIFORM_FLOAT);
 				}
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, color);
 				if (g_alphaDiscardCutoffLoc >= 0)
 				{
 					float defaultCutoff = 0.5f;
@@ -2109,7 +2260,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 				rlDisableDepthMask();
 				BeginBlendMode(BLEND_ALPHA);
 				// Same cell lighting as the opaque pass (was WHITE — ignored night).
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, color);
 				EndBlendMode();
 				rlEnableDepthMask();
 			}
@@ -2152,14 +2303,14 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 
 			const float outlineThickness = 0.075f;
 			Vector3 outlineScale = Vector3{
-				m_Scaling.x + (outlineThickness / size.x) * 2.0f,
-				m_Scaling.y + (outlineThickness / size.y) * 2.0f,
-				m_Scaling.z + (outlineThickness / size.z) * 2.0f };
+				effScale.x + (outlineThickness / size.x) * 2.0f,
+				effScale.y + (outlineThickness / size.y) * 2.0f,
+				effScale.z + (outlineThickness / size.z) * 2.0f };
 
 			Vector3 scaledCenter = Vector3{
-				localCenter.x * m_Scaling.x,
-				localCenter.y * m_Scaling.y,
-				localCenter.z * m_Scaling.z };
+				localCenter.x * effScale.x,
+				localCenter.y * effScale.y,
+				localCenter.z * effScale.z };
 			Vector3 outlineScaledCenter = Vector3{
 				localCenter.x * outlineScale.x,
 				localCenter.y * outlineScale.y,

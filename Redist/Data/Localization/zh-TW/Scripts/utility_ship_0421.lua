@@ -1,0 +1,12 @@
+--- Best guess: Triggers a hostile reaction against a Fellowship member, displaying a message and initiating combat if flag 6 is set.
+function utility_ship_0421(eventid, objectref)
+    if eventid == 3 then
+        if get_flag(6) then
+            set_schedule_type(103, 0)
+            npc_pig_oink_item_1028(103, "@友誼會的敗類！@")
+        else
+            npc_thad_0103(get_npc_name(103))
+        end
+    end
+    return
+end

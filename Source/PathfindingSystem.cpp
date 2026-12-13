@@ -2580,8 +2580,8 @@ bool AreAllTilesInDirectionWalkable(Vector2 start, Dir8 direction)
 void PathfindingSystem::Init(const std::string& configfile)
 {
 	(void)configfile;
-	LoadObjectWalkability("Data/object_walkability.csv");
-	LoadTerrainCosts("Data/terrain_walkable.csv");
+	LoadObjectWalkability(GetObjectWalkabilityPath());
+	LoadTerrainCosts(GetTerrainWalkablePath());
 
 	// Precompute ground cost map + chunk connectivity (world already loaded).
 	PopulateChunkPathfindingGrid();
@@ -3073,6 +3073,22 @@ void PathfindingSystem::LoadObjectWalkability(const std::string& filename)
 
 bool PathfindingSystem::IsRoofShape(int shapeId)
 {
+	if (IsSerpentIsleMode())
+	{
+		// 巨蛇之島 22 種專屬屋頂形狀（排除非屋頂的 176 牆、853/891/979，加入 394）
+		switch (shapeId)
+		{
+		case 156: case 908: case 966:
+		case 161: case 162:
+		case 164: case 165: case 166: case 167: case 169: case 962: case 963:
+		case 170: case 171: case 172: case 173: case 174: case 175: case 956:
+		case 223: case 394: case 954:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	switch (shapeId)
 	{
 	// Clay / red tile roofs
@@ -3106,6 +3122,25 @@ bool PathfindingSystem::IsMountainTopShape(int shapeId)
 
 RoofMaterial PathfindingSystem::GetRoofMaterial(int shapeId)
 {
+	if (IsSerpentIsleMode())
+	{
+		switch (shapeId)
+		{
+		case 170: case 171: case 172: case 173: case 174: case 175: case 956:
+			return RoofMaterial::Wood;
+		case 164: case 165: case 166: case 167: case 169: case 962: case 963:
+			return RoofMaterial::Slate;
+		case 156: case 908: case 966:
+			return RoofMaterial::Tile;
+		case 161: case 162:
+			return RoofMaterial::Thatch;
+		case 223: case 394: case 954:
+			return RoofMaterial::Other;
+		default:
+			return RoofMaterial::None;
+		}
+	}
+
 	switch (shapeId)
 	{
 	case 170: case 171: case 172: case 173: case 174: case 175: case 176: case 891: case 956:

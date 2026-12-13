@@ -16,6 +16,9 @@
 #include "Geist/ScriptingSystem.h"
 #include "Geist/SoundSystem.h"
 #include "Geist/Logging.h"
+#include "Geist/Localization.h"
+#include "Geist/PixelUpscaler.h"
+#include "Geist/RealisticMaterials.h"
 #include "raylib.h"
 #include "U7Globals.h"
 #include "U7LuaFuncs.h"
@@ -146,7 +149,30 @@ int main(int argv, char** argc)
    try
    {
       g_Engine = make_unique<Engine>();
-      g_Engine->Init("Data/engine.cfg");
+      g_Engine->Init(GetEngineConfigPath());
+      {
+         int upscaleFactor = 4;
+         if (g_Engine->m_EngineConfig.HasNumber("object_upscale"))
+         {
+            upscaleFactor = static_cast<int>(g_Engine->m_EngineConfig.GetNumber("object_upscale"));
+         }
+         PixelUpscaler::Init(upscaleFactor);
+         Log("PixelUpscaler initialized with scale " + std::to_string(PixelUpscaler::GetScale()) + "x");
+
+         bool realistic3d = true;
+         if (g_Engine->m_EngineConfig.HasNumber("realistic_3d_materials"))
+         {
+            realistic3d = (g_Engine->m_EngineConfig.GetNumber("realistic_3d_materials") != 0.0f);
+         }
+         RealisticMaterials::SetEnabled(realistic3d);
+
+         bool realisticChars = true;
+         if (g_Engine->m_EngineConfig.HasNumber("realistic_3d_characters"))
+         {
+            realisticChars = (g_Engine->m_EngineConfig.GetNumber("realistic_3d_characters") != 0.0f);
+         }
+         RealisticMaterials::SetCharactersEnabled(realisticChars);
+      }
       InstallEngineHooks();
 
       // Set window icon - EXACT copy of Ghost's working code
@@ -209,9 +235,14 @@ int main(int argv, char** argc)
          else
             Log("u7Glass shader loaded (id=" + std::to_string(g_u7GlassShader.id) + ")");
       }
-      g_cuboidShader = LoadShader("Data/Shaders/cuboid.vs", NULL);
+      g_cuboidShader = LoadShader("Data/Shaders/cuboid.vs", "Data/Shaders/realisticCuboid.fs");
+      if (g_cuboidShader.id == 0)
+      {
+         g_cuboidShader = LoadShader("Data/Shaders/cuboid.vs", NULL);
+      }
       g_cuboidTexCoordsLoc = GetShaderLocation(g_cuboidShader, "cuboidTexCoords");
       g_cuboidFaceLightLoc = GetShaderLocation(g_cuboidShader, "cuboidFaceLight");
+      RealisticMaterials::Init();
       g_paletteShader = LoadShader(NULL, "Data/Shaders/paletteLookup.fs");
       // texture1 is auto-bound as SHADER_LOC_MAP_SPECULAR by LoadShader; keep explicit loc for billboards
       g_paletteSamplerLoc = g_paletteShader.locs[SHADER_LOC_MAP_SPECULAR];
@@ -257,8 +288,12 @@ int main(int argv, char** argc)
       switch (x)
       {
          case 0: //  Starting Location
-			   g_camera.target = Vector3{ 1071.0f, 0.0f, 2209.0f };
-			   break;
+            if (IsSerpentIsleMode())
+               // 對準停靠巨蛇之島海岸的黃金安卡號與登陸海灘
+               g_camera.target = Vector3{ 404.0f, 0.0f, 2480.0f };
+            else
+               g_camera.target = Vector3{ 1071.0f, 0.0f, 2209.0f };
+            break;
 
          case 1: //  Museum
             g_camera.target = Vector3{ 896.0f, 0.0f, 1328.0f };
@@ -325,29 +360,31 @@ int main(int argv, char** argc)
 
       g_DrawScale = g_Engine->m_ScreenHeight / g_Engine->m_RenderHeight;
 
+      // 初始化繁體中文／多語系本地化模組
+      std::string language = g_Engine->m_EngineConfig.GetString("language");
+      if (language.empty())
+      {
+         language = "en";
+      }
+      std::string cjkFont = g_Engine->m_EngineConfig.GetString("cjk_font");
+      Localization::Init(language, cjkFont, GetLocalizationBaseDir(), GetScriptsDirectory());
+
       float baseFontSize = 9;
       const char* fontPath = "Data/Fonts/softsquare.ttf";
       const char* babyfontPath = "Data/Fonts/birdseed.ttf";
 
       g_fontSize = baseFontSize * int(g_DrawScale);
-      Font font = LoadFontEx(fontPath, g_fontSize, NULL, 0);
-      g_Font = make_shared<Font>(font);
+      const int minMainCjk = 12 * int(g_DrawScale);
+      g_Font = Localization::LoadLocalizedFontShared(fontPath, g_fontSize, minMainCjk);
 
-      Font smallFont = LoadFontEx(fontPath, baseFontSize, NULL, 0);
-      g_SmallFont = make_shared<Font>(smallFont);
+      g_SmallFont = Localization::LoadLocalizedFontShared(fontPath, int(baseFontSize), 12);
 
-      const char* conversationFontPath = "Data/Fonts/lantern.ttf"; float conversationFontSize = 18;
-      //const char* conversationFontPath = "Data/Fonts/magicbook.ttf"; float conversationFontSize = 24;
-      //const char* conversationFontPath = "Data/Fonts/curse.ttf"; float conversationFontSize = 28;
-      //const char* conversationFontPath = "Data/Fonts/softsquare.ttf"; float conversationFontSize = 18;
-      Font conversationFont = LoadFontEx(conversationFontPath, conversationFontSize, NULL, 0);
-      g_ConversationFont = make_shared<Font>(conversationFont);
-      Font conversationSmallFont = LoadFontEx(babyfontPath, 22, NULL, 0);
-      g_ConversationSmallFont = make_shared<Font>(conversationSmallFont);
+      const char* conversationFontPath = "Data/Fonts/lantern.ttf"; int conversationFontSize = 18;
+      g_ConversationFont = Localization::LoadLocalizedFontShared(conversationFontPath, conversationFontSize, 18);
+      g_ConversationSmallFont = Localization::LoadLocalizedFontShared(babyfontPath, 22, 16);
 
-      const char* guiFontPath = "Data/Fonts/babyblocks.ttf"; float guiFontSize = 8;
-      Font guiFont = LoadFontEx(guiFontPath, guiFontSize, NULL, 0);
-      g_guiFont = make_shared<Font>(guiFont);
+      const char* guiFontPath = "Data/Fonts/babyblocks.ttf"; int guiFontSize = 8;
+      g_guiFont = Localization::LoadLocalizedFontShared(guiFontPath, guiFontSize, 10);
 
 
       // World renders at native window resolution for detail + thin screen-space outlines.
@@ -448,7 +485,7 @@ int main(int argv, char** argc)
 
       //  Initialize scripts
 
-      string directoryPath("Data/Scripts");
+      string directoryPath = GetScriptsDirectory();
       g_ScriptingSystem->LoadScript(directoryPath + "/global_flags_and_constants.lua");
       g_ScriptingSystem->LoadScript(directoryPath + "/u7_engine_api.lua");
 
@@ -472,7 +509,7 @@ int main(int argv, char** argc)
                   continue;
                }
 
-               g_ScriptingSystem->LoadScript(filepath);
+               g_ScriptingSystem->LoadScript(Localization::ResolveScriptPath(directoryPath, filename));
             }
          }
       }
@@ -597,6 +634,8 @@ int main(int argv, char** argc)
    if (g_SoundSystem)
       g_SoundSystem->Shutdown();
    ShutdownPlasmaMoongate();
+   RealisticMaterials::Shutdown();
+   Localization::Shutdown();
 
    if (g_Engine)
    {

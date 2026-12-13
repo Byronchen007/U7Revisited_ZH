@@ -59,8 +59,9 @@ namespace U7ScriptUtils
 		}
 
 		// Rename the script file using git mv
-		string oldPath = "Data/Scripts/" + oldScript + ".lua";
-		string newPath = "Data/Scripts/" + finalNewName + ".lua";
+		string scriptsDir = GetScriptsDirectory();
+		string oldPath = scriptsDir + "/" + oldScript + ".lua";
+		string newPath = scriptsDir + "/" + finalNewName + ".lua";
 
 		Log("RenameScript: oldPath='" + oldPath + "', newPath='" + newPath + "'");
 		Log("RenameScript: oldScript='" + oldScript + "', finalNewName='" + finalNewName + "'");
@@ -156,7 +157,7 @@ namespace U7ScriptUtils
 		g_ScriptingSystem->Init("");
 
 		// Reload all scripts (same as Main.cpp initialization)
-		string directoryPath("Data/Scripts");
+		string directoryPath = GetScriptsDirectory();
 		g_ScriptingSystem->LoadScript(directoryPath + "/global_flags_and_constants.lua");
 		g_ScriptingSystem->LoadScript(directoryPath + "/u7_engine_api.lua");
 
@@ -185,7 +186,7 @@ namespace U7ScriptUtils
 		int scriptFilesUpdated = 0;
 		for (const auto& scriptPair : g_ScriptingSystem->m_scriptFiles)
 		{
-			string scriptFile = "Data/Scripts/" + scriptPair.first + ".lua";
+			string scriptFile = GetScriptsDirectory() + "/" + scriptPair.first + ".lua";
 
 			// Read the entire file
 			ifstream inFile(scriptFile);

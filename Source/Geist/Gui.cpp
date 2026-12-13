@@ -426,7 +426,7 @@ GuiStretchButton* Gui::AddStretchButtonCentered(int ID, int posy, string label,
 	std::shared_ptr<Sprite> inactiveLeft, std::shared_ptr<Sprite> inactiveRight, std::shared_ptr<Sprite> inactiveCenter, int indent,
 	Color color, int group, int active, bool shadowed)
 {
-	float textWidth = float(MeasureText(label.c_str(), m_Font->baseSize));
+	float textWidth = MeasureTextEx(*m_Font, label.c_str(), float(m_Font->baseSize), 1).x;
 	float width = activeLeft->m_sourceRect.width + textWidth + activeRight->m_sourceRect.width;
 
 	int x = int((m_Width - width) / 2.0f);

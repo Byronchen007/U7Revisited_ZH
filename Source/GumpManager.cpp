@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "InputSystem.h"
+#include "Geist/Localization.h"
 #include "ScriptingSystem.h"
 #include "U7Globals.h"
 #include "ResourceManager.h"
@@ -274,7 +275,7 @@ void GumpManager::Update()
 						"Added " + GetObjectDisplayName(draggedObject ? draggedObject : object) + " to " + who + "'s inventory.",
 						WHITE);
 
-					if (npcId == 0 && draggedObject && draggedObject->m_shapeData
+					if (!IsSerpentIsleMode() && npcId == 0 && draggedObject && draggedObject->m_shapeData
 						&& draggedObject->m_shapeData->GetShape() == 641 && draggedObject->m_Quality == 253)
 					{
 						g_ScriptingSystem->SetFlag(60, 1);
@@ -364,7 +365,7 @@ void GumpManager::Update()
 						if (itemWeight > remainingCapacity)
 						{
 							canCarry = false;
-							AddConsoleString("Too heavy! Cannot carry that much.", RED);
+							AddConsoleString(Localization::GetUiText("Too heavy! Cannot carry that much."), RED);
 							Log("Drop failed: Item weight " + std::to_string(itemWeight) +
 								" exceeds NPC remaining capacity " + std::to_string(remainingCapacity));
 						}
@@ -376,9 +377,10 @@ void GumpManager::Update()
 						if (CheckCollisionPointRec(mousePos, Rectangle{ gump->m_gui.m_Pos.x + (gump->m_containerData.m_boxOffset.x), gump->m_gui.m_Pos.y + (gump->m_containerData.m_boxOffset.y),
 	gump->m_containerData.m_boxSize.x, gump->m_containerData.m_boxSize.y }))
 						{
-							// Center item on cursor by offsetting by half the item's size
-							float itemWidth = object->m_shapeData->GetDefaultTextureImage().width;
-							float itemHeight = object->m_shapeData->GetDefaultTextureImage().height;
+							// Center item on cursor by offsetting by half the item's size (含鑰匙放大尺寸)
+							float itemWidth = 0.0f;
+							float itemHeight = 0.0f;
+							object->m_shapeData->GetInventoryIconSize(itemWidth, itemHeight);
 							pendingInvPos = {
 								mousePos.x - (gump->m_gui.m_Pos.x + (gump->m_containerData.m_boxOffset.x)) - (itemWidth / 2.0f),
 								mousePos.y - (gump->m_gui.m_Pos.y + (gump->m_containerData.m_boxOffset.y)) - (itemHeight / 2.0f)
@@ -390,7 +392,7 @@ void GumpManager::Update()
 						if (gump->m_containerObject->AddObjectToInventory(object->m_ID))
 						{
 							object->m_InventoryPos = pendingInvPos;
-							if (object->m_shapeData->GetShape() == 641 && object->m_Quality == 253)
+							if (!IsSerpentIsleMode() && object->m_shapeData->GetShape() == 641 && object->m_Quality == 253)
 							{
 								g_ScriptingSystem->SetFlag(60, 1);
 							}
@@ -536,8 +538,9 @@ void GumpManager::Draw()
 			mousePos.y = int(mousePos.y /= g_DrawScale);
 
 			ShapeData* iconSd = object->m_shapeData;
-			const float iw = iconSd->m_texture ? float(iconSd->m_texture->m_Image.width) : 16.0f;
-			const float ih = iconSd->m_texture ? float(iconSd->m_texture->m_Image.height) : 16.0f;
+			float iw = 16.0f;
+			float ih = 16.0f;
+			iconSd->GetInventoryIconSize(iw, ih);
 			mousePos = Vector2Subtract(mousePos, { iw * .75f, ih * .75f });
 
 			iconSd->DrawInventoryIcon(int(mousePos.x), int(mousePos.y));

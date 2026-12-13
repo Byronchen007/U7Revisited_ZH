@@ -1,8 +1,10 @@
 #include <Geist/RaylibModel.h>
 #include <Geist/Logging.h>
+#include <Geist/PixelUpscaler.h>
 #include <cassert>
 #include <raymath.h>
 #include <string>
+#include <unordered_map>
 
 using namespace std;
 
@@ -46,6 +48,55 @@ RaylibModel::RaylibModel(const std::string& filename)
 		// Set map diffuse texture.
 		if (material && materialCount > 0) {
 			m_Model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = material[0].maps[0].texture;
+		}
+	}
+
+	// 對 3D 自訂模型貼圖進行安全高清增強與各向異性 Mipmap 過濾
+	if (IsWindowReady() && PixelUpscaler::GetScale() > 1 && m_Model.materialCount > 0 && m_Model.materials != nullptr)
+	{
+		std::unordered_map<unsigned int, Texture2D> upgradedTextures;
+		const int modelScale = std::min(PixelUpscaler::GetScale(), 2);
+
+		for (int i = 0; i < m_Model.materialCount; ++i)
+		{
+			Texture2D& diffTex = m_Model.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture;
+			if (diffTex.id == 0 || diffTex.width <= 1 || diffTex.height <= 1)
+			{
+				continue;
+			}
+			const unsigned int oldId = diffTex.id;
+			auto found = upgradedTextures.find(oldId);
+			if (found != upgradedTextures.end())
+			{
+				diffTex = found->second;
+				continue;
+			}
+
+			Texture2D finalTex = diffTex;
+			if (diffTex.width <= 128 && diffTex.height <= 128)
+			{
+				Image img = LoadImageFromTexture(diffTex);
+				if (img.data != nullptr)
+				{
+					Image up = PixelUpscaler::UpscaleRgba(img, modelScale);
+					UnloadImage(img);
+					if (up.data != nullptr)
+					{
+						Texture2D newTex = LoadTextureFromImage(up);
+						UnloadImage(up);
+						if (newTex.id > 0)
+						{
+							UnloadTexture(diffTex);
+							finalTex = newTex;
+						}
+					}
+				}
+			}
+
+			GenTextureMipmaps(&finalTex);
+			SetTextureFilter(finalTex, TEXTURE_FILTER_ANISOTROPIC_4X);
+			upgradedTextures[oldId] = finalTex;
+			diffTex = finalTex;
 		}
 	}
 

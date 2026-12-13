@@ -319,7 +319,8 @@ void ShapeEditorState::Shutdown()
 
 void ShapeEditorState::SaveShapeTable()
 {
-	ofstream file("Data/shapetable.dat", ios::trunc);
+	const std::string shapeTablePath = GetShapeTablePath();
+	ofstream file(shapeTablePath, ios::trunc);
 	if (file.is_open())
 	{
 		for (int i = 150; i < 1024; ++i)
@@ -331,7 +332,7 @@ void ShapeEditorState::SaveShapeTable()
 		}
 		file.close();
 	}
-	AddConsoleString("Saved shapetable.dat successfully!", GREEN);
+	AddConsoleString("Saved " + shapeTablePath + " successfully!", GREEN);
 }
 
 void ShapeEditorState::RenameScript(const string& oldScript, const string& newName)
@@ -473,7 +474,7 @@ void ShapeEditorState::RenameScript(const string& oldScript, const string& newNa
 	g_ScriptingSystem->Init("");
 
 	// Reload all scripts (same as Main.cpp initialization)
-	string directoryPath("Data/Scripts");
+	string directoryPath = GetScriptsDirectory();
 	g_ScriptingSystem->LoadScript(directoryPath + "/global_flags_and_constants.lua");
 	g_ScriptingSystem->LoadScript(directoryPath + "/u7_engine_api.lua");
 
@@ -532,7 +533,7 @@ void ShapeEditorState::RenameScript(const string& oldScript, const string& newNa
 	int scriptFilesUpdated = 0;
 	for (const auto& scriptPair : g_ScriptingSystem->m_scriptFiles)
 	{
-		string scriptFile = "Data/Scripts/" + scriptPair.first + ".lua";
+		string scriptFile = GetScriptsDirectory() + "/" + scriptPair.first + ".lua";
 
 		// Read the entire file
 		ifstream inFile(scriptFile);
@@ -941,9 +942,10 @@ void ShapeEditorState::Update()
 
 	if (m_currentGui->GetActiveElementID() == GE_LOADBUTTON)
 	{
-		AddConsoleString("Loading shapetable.dat...", WHITE);
+		const std::string shapeTablePath = GetShapeTablePath();
+		AddConsoleString("Loading " + shapeTablePath + "...", WHITE);
 		Draw();  // Force a frame render to show the loading message
-		ifstream file("Data/shapetable.dat");
+		ifstream file(shapeTablePath);
 		if (file.is_open())
 		{
 			for (int i = 150; i < 1024; ++i)

@@ -5,7 +5,9 @@
 #include "Geist/Engine.h"
 #include "Geist/Gui.h"
 #include "Geist/Logging.h"
+#include "Geist/Localization.h"
 #include "Geist/ResourceManager.h"
+#include "Geist/RealisticMaterials.h"
 #include "Geist/ScriptingSystem.h"
 #include "ConversationState.h"
 #include "PathfindingSystem.h"
@@ -29,6 +31,8 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#include <filesystem>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <cctype>
@@ -2554,6 +2558,15 @@ void UpdateSortedVisibleObjects()
 
 void DrawGameWorld(bool drawObjects)
 {
+	RealisticMaterials::UpdateFrameUniforms(
+		g_camera.position,
+		static_cast<float>(GetTime()),
+		g_dayNightColor,
+		g_isDay,
+		g_dungeonViewActive,
+		g_cuboidShader);
+	RealisticMaterials::UpdateFlatShadersUniforms(g_flatLitShader, g_flatLitPaletteShader);
+
 	const double tTerrain0 = GetTime();
 	if (g_Terrain)
 		g_Terrain->Draw();
@@ -4355,7 +4368,8 @@ void AddConsoleString(std::string string, Color color)
 
 void SaveShapeTable()
 {
-	std::ofstream file("Data/shapetable.dat", std::ios::trunc);
+	const std::string shapeTablePath = GetShapeTablePath();
+	std::ofstream file(shapeTablePath, std::ios::trunc);
 	if (file.is_open())
 	{
 		for (int i = 150; i < 1024; ++i)
@@ -4367,7 +4381,7 @@ void SaveShapeTable()
 		}
 		file.close();
 	}
-	AddConsoleString("Saved shapetable.dat successfully!", GREEN);
+	AddConsoleString("Saved " + shapeTablePath + " successfully!", GREEN);
 }
 
 void AnalyzeGlobalObjectList()
@@ -5184,64 +5198,234 @@ void DrawCombatConsole()
 
 void DrawOutlinedText(std::shared_ptr<Font> font, const std::string& text, Vector2 position, float fontSize, int spacing, Color color)
 {
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x + 1, position.y + 1 }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x, position.y + 1 }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x - 1, position.y - 1 }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x, position.y - 1 }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x + 1, position.y - 1 }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x + 1, position.y }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x - 1, position.y + 1 }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), Vector2{ position.x - 1, position.y }, fontSize, spacing, Color{ 0, 0, 0, color.a });
-	DrawTextEx(*font, text.c_str(), position, fontSize, spacing, color);
+	// 對齊整數像素座標以避免次像素採樣模糊，並依字號調整描邊厚度
+	const float px = std::floor(position.x + 0.5f);
+	const float py = std::floor(position.y + 0.5f);
+	const float off = (fontSize >= 28.0f) ? 2.0f : 1.0f;
+	const Color outlineColor{ 0, 0, 0, color.a };
+	const float fSpacing = static_cast<float>(spacing);
+
+	DrawTextEx(*font, text.c_str(), Vector2{ px + off, py + off }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px,       py + off }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px - off, py - off }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px,       py - off }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px + off, py - off }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px + off, py       }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px - off, py + off }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px - off, py       }, fontSize, fSpacing, outlineColor);
+	DrawTextEx(*font, text.c_str(), Vector2{ px,       py       }, fontSize, fSpacing, color);
 }
 
 void DrawParagraph(std::shared_ptr<Font> font, const std::string& text, Vector2 position, float maxwidth, float fontSize, int spacing, Color color, bool outlined)
 {
-	std::istringstream iss(text);
-	std::string word;
-	std::vector<std::string> lines;
-	float lineWidth = 0;
-
-	string rawline;
-	string line;
-	while (getline(iss, rawline))
+	if (!font)
 	{
-		std::stringstream lineStream(rawline);
-		while (lineStream >> word)
-		{
-			int currentLineWidth = MeasureTextEx(*font, (line + word).c_str(), fontSize, spacing).x;
-			if (currentLineWidth > maxwidth)
-			{
-				lines.push_back(line);
-				line.clear();
-				line += word + " ";
-			}
-			else
-			{
-				line += word + " ";
-			}
-		}
-
-		lines.push_back(line);
-
-		line.clear();
+		return;
 	}
 
-	auto it = lines.begin();
+	// 使用 UTF-8 混合斷行函式，支援繁體中文與英文混排
+	const std::vector<std::string> lines = Localization::WrapUtf8Lines(
+		text,
+		maxwidth,
+		[&](const std::string& s) -> float
+		{
+			return MeasureTextEx(*font, s.c_str(), fontSize, static_cast<float>(spacing)).x;
+		});
+
 	float y = position.y;
-	while (it != lines.end())
+	for (const std::string& lineText : lines)
 	{
 		if (outlined)
 		{
-			DrawOutlinedText(font, (*it).c_str(), Vector2{ position.x, y }, fontSize, spacing, color);
+			DrawOutlinedText(font, lineText, Vector2{ position.x, y }, fontSize, spacing, color);
 		}
 		else
 		{
-			DrawTextEx(*font, (*it).c_str(), Vector2{ position.x, y }, fontSize, spacing, color);
+			DrawTextEx(*font, lineText.c_str(), Vector2{ position.x, y }, fontSize, static_cast<float>(spacing), color);
 		}
 		y += fontSize * 1.2f;
-		++it;
 	}
+}
+
+Texture* GetRealisticPortraitTexture(int shapeId, int frameId)
+{
+	if (g_Engine != nullptr && g_Engine->m_EngineConfig.HasNumber("realistic_portraits") &&
+		g_Engine->m_EngineConfig.GetNumber("realistic_portraits") == 0.0f)
+	{
+		return nullptr;
+	}
+	if (g_ResourceManager == nullptr || shapeId < 0 || frameId < 0)
+	{
+		return nullptr;
+	}
+
+	const std::string texKey = "U7FACES_HD_" + std::to_string(shapeId) + "_" + std::to_string(frameId);
+	if (g_ResourceManager->DoesTextureExist(texKey))
+	{
+		return g_ResourceManager->GetTexture(texKey, true);
+	}
+
+	// 負快取已確認不存在的頭像檔案，避免每幀重複檢查磁碟造成卡頓
+	static std::unordered_map<std::string, bool> s_checkedMissing;
+	if (s_checkedMissing.find(texKey) != s_checkedMissing.end())
+	{
+		return nullptr;
+	}
+	s_checkedMissing[texKey] = true;
+
+	const std::string relName = "face_" + std::to_string(shapeId) + "_" + std::to_string(frameId) + ".png";
+	const std::string baseDir = GetRealisticPortraitsDir();
+	const std::array<std::string, 2> candidates = {
+		baseDir + "/" + relName,
+		"Redist/" + baseDir + "/" + relName
+	};
+
+	std::error_code ec;
+	for (const std::string& candidate : candidates)
+	{
+		if (std::filesystem::exists(candidate, ec))
+		{
+			Image img = LoadImage(candidate.c_str());
+			if (img.data != nullptr)
+			{
+				g_ResourceManager->AddTexture(img, texKey, true);
+				UnloadImage(img);
+				Texture* tex = g_ResourceManager->GetTexture(texKey, true);
+				if (tex != nullptr && tex->id != 0)
+				{
+					GenTextureMipmaps(tex);
+					SetTextureFilter(*tex, TEXTURE_FILTER_TRILINEAR);
+					SetTextureWrap(*tex, TEXTURE_WRAP_CLAMP);
+					return tex;
+				}
+			}
+		}
+	}
+
+	return nullptr;
+}
+
+Texture* GetRealisticPaperdollTexture(int paperdollType)
+{
+	if (g_Engine != nullptr && g_Engine->m_EngineConfig.HasNumber("realistic_portraits") &&
+		g_Engine->m_EngineConfig.GetNumber("realistic_portraits") == 0.0f)
+	{
+		return nullptr;
+	}
+	if (g_Engine != nullptr && g_Engine->m_EngineConfig.HasNumber("realistic_paperdolls") &&
+		g_Engine->m_EngineConfig.GetNumber("realistic_paperdolls") == 0.0f)
+	{
+		return nullptr;
+	}
+	if (g_ResourceManager == nullptr || paperdollType < 0)
+	{
+		return nullptr;
+	}
+
+	const std::string texKey = "U7PAPERDOLL_HD_" + std::to_string(paperdollType);
+	if (g_ResourceManager->DoesTextureExist(texKey))
+	{
+		return g_ResourceManager->GetTexture(texKey, true);
+	}
+
+	// 負快取已確認不存在的紙牌貼圖，避免每幀重複檢查磁碟造成卡頓
+	static std::unordered_map<std::string, bool> s_checkedMissing;
+	if (s_checkedMissing.find(texKey) != s_checkedMissing.end())
+	{
+		return nullptr;
+	}
+	s_checkedMissing[texKey] = true;
+
+	const std::string relName = "paperdoll_" + std::to_string(paperdollType) + ".png";
+	const std::string baseDir = GetRealisticPaperdollsDir();
+	std::vector<std::string> candidates = {
+		baseDir + "/" + relName,
+		"Redist/" + baseDir + "/" + relName
+	};
+	if (IsSerpentIsleMode())
+	{
+		candidates.push_back("Data/Paperdolls/" + relName);
+		candidates.push_back("Redist/Data/Paperdolls/" + relName);
+	}
+
+	std::error_code ec;
+	for (const std::string& candidate : candidates)
+	{
+		if (std::filesystem::exists(candidate, ec))
+		{
+			Image img = LoadImage(candidate.c_str());
+			if (img.data != nullptr)
+			{
+				g_ResourceManager->AddTexture(img, texKey, true);
+				UnloadImage(img);
+				Texture* tex = g_ResourceManager->GetTexture(texKey, true);
+				if (tex != nullptr && tex->id != 0)
+				{
+					SetTextureFilter(*tex, TEXTURE_FILTER_BILINEAR);
+					return tex;
+				}
+			}
+		}
+	}
+
+	return nullptr;
+}
+
+void DrawRealisticPortraitNative(Texture* tex, Rectangle destLogicalRect)
+{
+	if (tex == nullptr || tex->id == 0 || tex->width <= 0 || tex->height <= 0)
+	{
+		return;
+	}
+
+	const Rectangle dest = {
+		destLogicalRect.x * g_DrawScale,
+		destLogicalRect.y * g_DrawScale,
+		destLogicalRect.width * g_DrawScale,
+		destLogicalRect.height * g_DrawScale
+	};
+	if (dest.width <= 0.0f || dest.height <= 0.0f)
+	{
+		return;
+	}
+
+	// 黑月之門（BG）頭像已合成原版不規則裝飾外框，改採等比例完整容納並置中，避免外框遭裁切
+	if (!IsSerpentIsleMode())
+	{
+		const float scale = std::min(dest.width / static_cast<float>(tex->width),
+			dest.height / static_cast<float>(tex->height));
+		const float drawW = static_cast<float>(tex->width) * scale;
+		const float drawH = static_cast<float>(tex->height) * scale;
+		const Rectangle fitDest = {
+			dest.x + (dest.width - drawW) * 0.5f,
+			dest.y + (dest.height - drawH) * 0.5f,
+			drawW,
+			drawH
+		};
+		const Rectangle fullSrc = { 0.0f, 0.0f, static_cast<float>(tex->width), static_cast<float>(tex->height) };
+		DrawTexturePro(*tex, fullSrc, fitDest, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+		return;
+	}
+
+	const float srcAspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
+	const float dstAspect = dest.width / dest.height;
+
+	Rectangle srcRect = { 0.0f, 0.0f, static_cast<float>(tex->width), static_cast<float>(tex->height) };
+	if (srcAspect > dstAspect)
+	{
+		const float cropW = static_cast<float>(tex->height) * dstAspect;
+		srcRect.x = (static_cast<float>(tex->width) - cropW) * 0.5f;
+		srcRect.width = cropW;
+	}
+	else if (srcAspect < dstAspect)
+	{
+		const float cropH = static_cast<float>(tex->width) / dstAspect;
+		// 垂直方向偏上裁切（0.35 權重）以保護頭頂與臉部五官
+		srcRect.y = (static_cast<float>(tex->height) - cropH) * 0.35f;
+		srcRect.height = cropH;
+	}
+
+	DrawTexturePro(*tex, srcRect, dest, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
 }
 
 
@@ -5951,6 +6135,15 @@ std::string ParseU7TextFormat(const std::string& rawText, int quantity)
 
 std::string GetShapeFrameName(int shape, int frame, int quantity)
 {
+	auto formatLocalizedName = [&](const std::string& zhName) -> std::string
+	{
+		if (quantity > 1)
+		{
+			return std::to_string(quantity) + " " + zhName;
+		}
+		return zhName;
+	};
+
 	// Check if misc_names are loaded yet
 	if (!g_miscNames.empty())
 	{
@@ -5960,6 +6153,14 @@ std::string GetShapeFrameName(int shape, int frame, int quantity)
 			// Reagents: frames 0-7 map to misc_names 256-263
 			// (black pearl, blood moss, nightshade, mandrake, garlic, ginseng, spider silk, sulfurous ash)
 			int miscIndex = 256 + frame;
+			if (Localization::IsLocalized())
+			{
+				const std::string zhMisc = Localization::GetMiscName(miscIndex);
+				if (!zhMisc.empty())
+				{
+					return formatLocalizedName(zhMisc);
+				}
+			}
 			if (miscIndex < g_miscNames.size())
 			{
 				return ParseU7TextFormat(g_miscNames[miscIndex], quantity);
@@ -5972,6 +6173,14 @@ std::string GetShapeFrameName(int shape, int frame, int quantity)
 			// Food items: frames 0-31 map to misc_names 267-298
 			// (bread, bread, rolls, fruitcake, cake, pie, pastry, sausage, mutton, beef, fowl, etc.)
 			int miscIndex = 267 + frame;
+			if (Localization::IsLocalized())
+			{
+				const std::string zhMisc = Localization::GetMiscName(miscIndex);
+				if (!zhMisc.empty())
+				{
+					return formatLocalizedName(zhMisc);
+				}
+			}
 			if (miscIndex < g_miscNames.size())
 			{
 				return ParseU7TextFormat(g_miscNames[miscIndex], quantity);
@@ -5983,6 +6192,14 @@ std::string GetShapeFrameName(int shape, int frame, int quantity)
 		{
 			// Desk items: frames 0-20 map to misc_names 301-321
 			int miscIndex = 301 + frame;
+			if (Localization::IsLocalized())
+			{
+				const std::string zhMisc = Localization::GetMiscName(miscIndex);
+				if (!zhMisc.empty())
+				{
+					return formatLocalizedName(zhMisc);
+				}
+			}
 			if (miscIndex < g_miscNames.size())
 			{
 				return ParseU7TextFormat(g_miscNames[miscIndex], quantity);
@@ -5990,6 +6207,16 @@ std::string GetShapeFrameName(int shape, int frame, int quantity)
 		}
 
 		// TODO: Shape 863: Kitchen items - need to find correct misc_names mapping from Exult
+	}
+
+	// 顯示層查詢本地化物件名稱，絕不覆寫 g_objectDataTable 內部的英文邏輯名稱
+	if (Localization::IsLocalized() && shape >= 0 && shape < 1024)
+	{
+		const std::string zhShape = Localization::GetShapeName(shape);
+		if (!zhShape.empty())
+		{
+			return formatLocalizedName(zhShape);
+		}
 	}
 
 	// Fall back to shape name if no frame-specific name found
@@ -6003,7 +6230,7 @@ std::string GetShapeFrameName(int shape, int frame, int quantity)
 		}
 	}
 
-	return "unknown";
+	return Localization::GetUiText("unknown", "unknown");
 }
 
 std::string GetObjectDisplayName(U7Object* object)
@@ -6977,7 +7204,7 @@ static Image MakeUniformCell(const Image& content, int canvasW, int canvasH)
 // Split a sheet PNG into textures: outGrid[dir][column], every column.
 static bool LoadSheetGrid(std::vector<std::vector<Texture*>>& outTextures, const std::string& path)
 {
-	if (!g_ResourceManager || !g_ResourceManager->DoesFileExist(path))
+	if (!g_ResourceManager || !FileExists(path.c_str()))
 	{
 		return false;
 	}
@@ -7093,6 +7320,13 @@ static bool LoadSheetGrid(std::vector<std::vector<Texture*>>& outTextures, const
 				Image uniform = MakeUniformCell(trimmed[idx], maxW, maxH);
 				g_ResourceManager->AddTexture(uniform, name);
 				UnloadImage(uniform);
+				Texture* tex = g_ResourceManager->GetTexture(name);
+				if (tex && tex->id > 0 && tex->width > 1 && tex->height > 1 && RealisticMaterials::IsCharactersEnabled())
+				{
+					GenTextureMipmaps(tex);
+					SetTextureFilter(*tex, TEXTURE_FILTER_TRILINEAR);
+					SetTextureWrap(*tex, TEXTURE_WRAP_CLAMP);
+				}
 			}
 			UnloadImage(trimmed[idx]);
 			trimmed[idx] = { 0 };
@@ -7116,8 +7350,11 @@ namespace
 
 	// Column strips of a character sheet: <sheet>.txt when there is one, else
 	// the default layout (see LoadCharacterSheet in U7Object.h).
-	std::vector<CharacterSheetStrip> CharacterSheetLayout(const std::string& pngPath)
+	std::vector<CharacterSheetStrip> CharacterSheetLayout(const std::string& pngPath, float* outLogicalCell = nullptr)
 	{
+		if (outLogicalCell != nullptr)
+			*outLogicalCell = 0.0f;
+
 		std::vector<CharacterSheetStrip> strips = {
 			{ NpcAnimAction::Walk, 4 },
 			{ NpcAnimAction::Ready, 1 },
@@ -7149,11 +7386,20 @@ namespace
 				line.erase(hash);
 			std::istringstream in(line);
 			std::string name;
-			int frames = 0;
-			if (!(in >> name >> frames) || frames <= 0)
+			float val = 0.0f;
+			if (!(in >> name >> val) || val <= 0.0f)
 				continue;
 			for (char& c : name)
 				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			if (name == "logical_cell")
+			{
+				if (outLogicalCell != nullptr)
+					*outLogicalCell = val;
+				continue;
+			}
+			const int frames = static_cast<int>(val);
+			if (frames <= 0)
+				continue;
 			bool known = false;
 			for (int a = 0; a < static_cast<int>(NpcAnimAction::COUNT); ++a)
 			{
@@ -7172,6 +7418,35 @@ namespace
 		return custom.empty() ? strips : custom;
 	}
 
+	// 解析高清寫實真人與 3D 角色圖集覆蓋路徑（BG 使用 Data/RealisticCharacters，SI 獨立使用 Data/RealisticCharacters_SI）
+	std::string ResolveRealisticSheetPath(const std::string& origPath, bool& outIsRealistic)
+	{
+		outIsRealistic = false;
+		if (!RealisticMaterials::IsCharactersEnabled())
+			return origPath;
+
+		const std::string prefix = "Images/WalkSheets/";
+		if (origPath.rfind(prefix, 0) != 0)
+			return origPath;
+
+		const std::string rel = origPath.substr(prefix.size());
+		const std::string baseDir = GetRealisticCharactersDir();
+		const std::array<std::string, 2> candidates = {
+			baseDir + "/" + rel,
+			"Redist/" + baseDir + "/" + rel
+		};
+		std::error_code ec;
+		for (const std::string& cand : candidates)
+		{
+			if (std::filesystem::exists(cand, ec))
+			{
+				outIsRealistic = true;
+				return cand;
+			}
+		}
+		return origPath;
+	}
+
 	struct LoadedCharacterSheet
 	{
 		bool ok = false;
@@ -7183,24 +7458,36 @@ namespace
 	// remembered too.
 	const LoadedCharacterSheet& GetCharacterSheet(const std::string& path)
 	{
+		bool useRealistic = false;
+		const std::string resolvedPath = ResolveRealisticSheetPath(path, useRealistic);
+		const std::string cacheKey = useRealistic ? ("realistic:" + resolvedPath) : path;
+
 		static std::unordered_map<std::string, LoadedCharacterSheet> s_sheets;
-		auto it = s_sheets.find(path);
+		auto it = s_sheets.find(cacheKey);
 		if (it != s_sheets.end())
 			return it->second;
 
+		// 巨蛇之島模式下嚴禁退回載入黑月之門 Images/WalkSheets/*，避免誤用 BG 舊圖集
+		if (IsSerpentIsleMode() && !useRealistic && path.rfind("Images/WalkSheets/", 0) == 0)
+		{
+			LoadedCharacterSheet emptySheet;
+			return s_sheets.emplace(cacheKey, std::move(emptySheet)).first->second;
+		}
+
 		LoadedCharacterSheet sheet;
 		std::vector<std::vector<Texture*>> grid;
-		if (LoadSheetGrid(grid, path) && grid.size() == 8)
+		if (LoadSheetGrid(grid, resolvedPath) && grid.size() == 8)
 		{
 			const int columns = static_cast<int>(grid[0].size());
 			int column = 0;
 			bool any = false;
-			for (const CharacterSheetStrip& strip : CharacterSheetLayout(path))
+			float logicalCell = 0.0f;
+			for (const CharacterSheetStrip& strip : CharacterSheetLayout(resolvedPath, &logicalCell))
 			{
 				if (column + strip.frames > columns)
 				{
 					if (column < columns)
-						Log("LoadCharacterSheet: " + path + " ends partway through its " +
+						Log("LoadCharacterSheet: " + resolvedPath + " ends partway through its " +
 							NpcAnimActionName(strip.action) + " strip");
 					break;
 				}
@@ -7217,12 +7504,14 @@ namespace
 				any = any || strip.action != NpcAnimAction::Walk;
 				column += strip.frames;
 			}
-			sheet.actions.valid = any;
+			sheet.actions.valid = any || useRealistic;
+			sheet.actions.isRealisticSheet = useRealistic;
+			sheet.actions.logicalCellPixels = logicalCell;
 			sheet.ok = sheet.walk.size() == 8 && !sheet.walk[0].empty();
 			if (!sheet.ok)
-				Log("LoadCharacterSheet: " + path + " has no walk strip");
+				Log("LoadCharacterSheet: " + resolvedPath + " has no walk strip");
 		}
-		return s_sheets.emplace(path, std::move(sheet)).first->second;
+		return s_sheets.emplace(cacheKey, std::move(sheet)).first->second;
 	}
 }
 
@@ -7249,13 +7538,14 @@ bool LoadCharacterSheet(NPCData* npc, const std::string& path)
 
 const std::string* WalkSheetTypeStem(int shapenum)
 {
-	// Images/WalkSheets/Types/types.txt: "<shape> <stem>" per line, # comments.
+	// 讀取對應模式之角色形狀對照表（BG 為 Images/WalkSheets/Types/types.txt，SI 為 Data/SI/types_si.txt）
 	static std::unordered_map<int, std::string> s_types;
 	static bool s_read = false;
 	if (!s_read)
 	{
 		s_read = true;
-		std::ifstream file("Images/WalkSheets/Types/types.txt");
+		const std::string typesPath = GetCharacterTypesPath();
+		std::ifstream file(typesPath);
 		std::string line;
 		while (std::getline(file, line))
 		{
@@ -7269,7 +7559,7 @@ const std::string* WalkSheetTypeStem(int shapenum)
 				s_types[shape] = stem;
 		}
 		if (!s_types.empty())
-			Log("WalkSheetTypeStem: " + to_string(s_types.size()) + " character types in types.txt");
+			Log("WalkSheetTypeStem: " + to_string(s_types.size()) + " character types in " + typesPath);
 	}
 	auto it = s_types.find(shapenum);
 	return it != s_types.end() ? &it->second : nullptr;
@@ -7329,7 +7619,7 @@ bool ApplyNPCWalkTextures(NPCData* npc, int shapenum, bool avatarMale)
 	if (!stem.empty() && LoadCharacterSheet(npc, "Images/WalkSheets/" + stem + ".png"))
 		return true;
 
-	// Its character type's sheet ("sage", "noble"), shared by every NPC of that shape.
+	// 查詢專屬模式的角色形狀對照表（BG 使用 types.txt，SI 獨立使用 Data/SI/types_si.txt + RealisticCharacters_SI/）
 	if (const std::string* typeStem = WalkSheetTypeStem(shapenum))
 	{
 		if (LoadCharacterSheet(npc, "Images/WalkSheets/Types/" + *typeStem + ".png"))
@@ -7431,6 +7721,14 @@ void LoadSpellData()
 				SpellCircle circle;
 				circle.circle = circleJson["circle"].get<int>();
 				circle.name = circleJson["name"].get<std::string>();
+				if (Localization::IsLocalized())
+				{
+					const std::string zhCircle = Localization::GetCircleName(circle.circle);
+					if (!zhCircle.empty())
+					{
+						circle.name = zhCircle;
+					}
+				}
 
 				// Load spells in this circle
 				if (circleJson.contains("spells") && circleJson["spells"].is_array())
@@ -7448,7 +7746,7 @@ void LoadSpellData()
 						spell.targeted = spellJson.value("targeted", true);
 						spell.groundTarget = spellJson.value("groundTarget", false);
 
-						// Load reagents
+						// Load reagents (內部保留英文名稱供 ReagentFrameForName 比對)
 						if (spellJson.contains("reagents") && spellJson["reagents"].is_array())
 						{
 							for (const auto& reagentName : spellJson["reagents"])
@@ -7461,6 +7759,21 @@ void LoadSpellData()
 						if (spellJson.contains("desc"))
 						{
 							spell.desc = spellJson["desc"].get<std::string>();
+						}
+
+						// 套用法術名稱與說明中文譯名，咒語 words 維持原英文
+						if (Localization::IsLocalized())
+						{
+							const std::string zhName = Localization::GetSpellName(spell.id);
+							if (!zhName.empty())
+							{
+								spell.name = zhName;
+							}
+							const std::string zhDesc = Localization::GetSpellDesc(spell.id);
+							if (!zhDesc.empty())
+							{
+								spell.desc = zhDesc;
+							}
 						}
 
 						circle.spells.push_back(spell);
@@ -7790,8 +8103,159 @@ namespace
 	};
 }
 
+// ============================================================================
+// 引擎模式與巨蛇之島 (Serpent Isle) 路徑隔離輔助實作
+// ============================================================================
+bool IsSerpentIsleMode()
+{
+#ifdef SERPENT_ISLE_MODE
+	return true;
+#else
+	if (g_Engine)
+	{
+		const std::string mode = g_Engine->m_EngineConfig.GetString("game_mode");
+		if (mode == "serpent_isle")
+			return true;
+	}
+	return false;
+#endif
+}
+
+std::string GetEngineConfigPath()
+{
+#ifdef SERPENT_ISLE_MODE
+	return "Data/si_engine.cfg";
+#else
+	return "Data/engine.cfg";
+#endif
+}
+
+std::string GetScriptsDirectory()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("scripts_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/Scripts_SI" : "Data/Scripts";
+}
+
+std::string GetShapeTablePath()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("shape_table_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/SI/shapetable_si.dat" : "Data/shapetable.dat";
+}
+
+std::string GetRoofImagesPath()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("roof_images_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/SI/roofimages_si.csv" : "Data/roofimages.csv";
+}
+
+std::string GetObjectWalkabilityPath()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("object_walkability_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/SI/object_walkability_si.csv" : "Data/object_walkability.csv";
+}
+
+std::string GetTerrainWalkablePath()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("terrain_walkable_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/SI/terrain_walkable_si.csv" : "Data/terrain_walkable.csv";
+}
+
+std::string GetCharacterTypesPath()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("character_types_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/SI/types_si.txt" : "Images/WalkSheets/Types/types.txt";
+}
+
+std::string GetRealisticCharactersDir()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("realistic_characters_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/RealisticCharacters_SI" : "Data/RealisticCharacters";
+}
+
+std::string GetRealisticPortraitsDir()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("realistic_portraits_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/Portraits_SI" : "Data/Portraits";
+}
+
+std::string GetRealisticPaperdollsDir()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("realistic_paperdolls_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/Paperdolls_SI" : "Data/Paperdolls";
+}
+
+std::string GetSavesDirectory()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("saves_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Saves_SI" : "Saves";
+}
+
+std::string GetLocalizationBaseDir()
+{
+	if (g_Engine)
+	{
+		const std::string configured = g_Engine->m_EngineConfig.GetString("localization_path");
+		if (!configured.empty())
+			return configured;
+	}
+	return IsSerpentIsleMode() ? "Data/Localization_SI" : "Data/Localization";
+}
+
 void ApplyOriginalDataFixes()
 {
+	// Trinsic 世界座標修正僅適用於黑月之門；巨蛇之島模式直接略過
+	if (IsSerpentIsleMode())
+		return;
 	for (const InstanceFix& f : kInstanceFixes)
 	{
 		for (auto& [id, up] : g_objectList)

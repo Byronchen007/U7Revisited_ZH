@@ -338,6 +338,21 @@ constexpr char* g_activityNames[] = {
 	"Patrol", "Desk Work", "Follow Avatar"
 };
 
+// 引擎模式與巨蛇之島 (Serpent Isle) 路徑隔離輔助函式
+bool IsSerpentIsleMode();
+std::string GetEngineConfigPath();
+std::string GetScriptsDirectory();
+std::string GetShapeTablePath();
+std::string GetRoofImagesPath();
+std::string GetObjectWalkabilityPath();
+std::string GetTerrainWalkablePath();
+std::string GetCharacterTypesPath();
+std::string GetRealisticCharactersDir();
+std::string GetRealisticPortraitsDir();
+std::string GetRealisticPaperdollsDir();
+std::string GetSavesDirectory();
+std::string GetLocalizationBaseDir();
+
 // Audio path helpers (paths relative to Redist working directory)
 std::string BuildU7SfxPath(int soundId);    // Audio/SFX/<bank>/U7BG_SFX_<bank>_NNN.wav
 std::string BuildU7VoicePath(int voiceFileIndex);  // Audio/Voice/U7BG_voice_NNN.wav
@@ -577,6 +592,15 @@ extern std::unique_ptr<Model> g_CuboidModel;
 void DrawOutlinedText(std::shared_ptr<Font> font, const std::string& text, Vector2 position, float fontSize, int spacing, Color color);
 
 void DrawParagraph(std::shared_ptr<Font> font, const std::string& text, Vector2 position, float maxwidth, float fontSize, int spacing, Color color, bool outlined = false);
+
+// 取得高解析度真人頭像貼圖（按需載入並快取，無檔案或停用時回傳 nullptr）
+Texture* GetRealisticPortraitTexture(int shapeId, int frameId);
+
+// 取得高解析度真人紙牌人像貼圖（按需載入並快取，無檔案或停用時回傳 nullptr）
+Texture* GetRealisticPaperdollTexture(int paperdollType);
+
+// 於原生螢幕解析度繪製高解析度頭像（等比例涵蓋並置中裁切，維持正確人臉比例）
+void DrawRealisticPortraitNative(Texture* tex, Rectangle destLogicalRect);
 
 void DebugPrint(std::string text);
 

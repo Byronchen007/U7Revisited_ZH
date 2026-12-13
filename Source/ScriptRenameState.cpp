@@ -25,7 +25,7 @@ void ScriptRenameState::Init(const std::string& configfile)
 	// Create the window - use render dimensions since it draws in the render target
 	m_window = std::make_unique<GhostWindow>(
 		"Gui/script_rename_any.ghost",
-		"Data/engine.cfg",
+		GetEngineConfigPath(),
 		g_ResourceManager.get(),
 		g_Engine->m_RenderWidth,
 		g_Engine->m_RenderHeight,
@@ -204,7 +204,7 @@ void ScriptRenameState::Update()
 				}
 
 				// Check if old script file exists on disk
-				std::string oldPath = "Data/Scripts/" + m_oldName + ".lua";
+				std::string oldPath = GetScriptsDirectory() + "/" + m_oldName + ".lua";
 				std::ifstream oldFile(oldPath);
 				if (!oldFile.good())
 				{

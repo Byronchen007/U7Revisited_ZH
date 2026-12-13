@@ -189,6 +189,11 @@ public:
 	void UpdateTextureCoordinates();
 	void BuildCuboidMesh();
 
+	// 取得目前繪製設定下的實際圖示縮放與世界空間縮放倍率（針對細小物件如鑰匙 Shape 641 自動放大顯示）
+	float GetInventoryIconScale() const;
+	void GetInventoryIconSize(float& outW, float& outH) const;
+	Vector3 GetEffectiveWorldScaling() const;
+
 	// In original pixels
 	Rectangle m_topTextureRect;
 	Rectangle m_frontTextureRect;
@@ -231,7 +236,10 @@ public:
 	std::unique_ptr<ModTexture> m_cuboidTexture;
 
 	// Palette-index map (R = index, A = opacity) for GPU palette animation (2D flats/billboards)
+	// 保存未放大前的原始 1x 邏輯尺寸，確保物理邊界與背包圖示不因 GPU 高清放大而偏移
 	Texture2D m_indexTexture = { 0 };
+	int m_indexLogicalWidth = 0;
+	int m_indexLogicalHeight = 0;
 	bool m_hasPaletteAnim = false;
 
 	// Same idea for CUSTOM_MESH diffuse atlases (e.g. water trough): RGB PNG remapped to

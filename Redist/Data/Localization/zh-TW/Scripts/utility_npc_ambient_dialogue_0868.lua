@@ -1,0 +1,21 @@
+--- Best guess: Randomly selects dialogue for an NPC (ID 253) based on status, likely for ambient flavor.
+function utility_npc_ambient_dialogue_0868()
+    local var_0000, var_0001, var_0002, var_0003, var_0004
+
+    var_0000 = get_object_owner(253) --- Guess: Gets item owner
+    var_0001 = get_object_status(var_0000) --- Guess: Gets item status
+    var_0002 = ""
+    var_0003 = random(1, 4) --- Guess: Generates random number
+    if var_0001 == 11 then
+        if var_0003 == 1 then
+            var_0002 = "「應該不會太久了！」"
+        elseif var_0003 == 2 then
+            var_0002 = "「愛會指引道路。」"
+        elseif var_0003 == 3 then
+            var_0002 = "「我？是你帶來的吧！」"
+        elseif var_0003 == 4 then
+            var_0002 = "「我真的很抱歉，真心的！」"
+        end
+    end
+    bark(P0, var_0002) --- Guess: Item says dialogue
+end
