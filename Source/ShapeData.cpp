@@ -38,6 +38,101 @@ namespace
 		return IsSerpentIsleMode() && shape == 485;
 	}
 
+	// 取得 Shape 641 鑰匙對應原版 SHAPES.VGA 的 32 幀寫實金屬色調
+	Color GetKeyFrameMetalTint(int frame)
+	{
+		switch (frame)
+		{
+		case 0:  return Color{ 255, 216, 92, 255 };   // 燦金鑰匙
+		case 1:
+		case 11:
+		case 19:
+		case 29:
+		case 30: return Color{ 226, 232, 242, 255 };  // 亮銀鑰匙
+		case 2:
+		case 27:
+		case 28: return Color{ 245, 194, 68, 255 };   // 皇家古金大型鑰匙
+		case 3:
+		case 7:
+		case 9:
+		case 15:
+		case 17:
+		case 18:
+		case 26: return Color{ 228, 158, 108, 255 };  // 暖赤銅鑰匙
+		case 4:
+		case 16:
+		case 20: return Color{ 106, 168, 255, 255 };  // 藍鋼寶石鑰匙
+		case 5:
+		case 13:
+		case 21: return Color{ 255, 118, 124, 255 };  // 緋紅赤金鑰匙
+		case 6:
+		case 14:
+		case 22: return Color{ 106, 238, 132, 255 };  // 翡翠綠金鑰匙
+		case 8:  return Color{ 255, 226, 76, 255 };   // 純金垂直鑰匙
+		case 10:
+		case 12: return Color{ 202, 128, 242, 255 };  // 紫水晶鑰匙
+		case 23: return Color{ 176, 208, 240, 255 };  // 冰藍銀鑰匙
+		case 24: return Color{ 255, 134, 68, 255 };   // 烈焰銅紅鑰匙
+		case 25: return Color{ 198, 206, 216, 255 };  // 秘銀灰鑰匙
+		case 31: return Color{ 152, 144, 140, 255 };  // 鍛鐵鑰匙
+		default: return Color{ 245, 210, 105, 255 };
+		}
+	}
+
+	// 套用各幀專屬金屬色調與柔和流光脈動，並保留最低可見亮度避免暗處難以辨識
+	Color ApplyKeyMetallicHighlight(Color baseColor, int frame, const Vector3& pos)
+	{
+		const Color metalTint = GetKeyFrameMetalTint(frame);
+		const float phase = pos.x * 1.37f + pos.z * 2.11f + static_cast<float>(frame) * 0.73f;
+		const float wave = 0.5f + 0.5f * sinf(static_cast<float>(GetTime()) * 2.5f + phase);
+		const float glint = powf(wave, 5.0f);
+		const float boost = 1.0f + glint * 0.26f;
+
+		// 環境光保底（至少維持 42% 可見度，兼顧夜晚氛圍與拾取辨識）
+		const float litR = std::max(static_cast<float>(baseColor.r) / 255.0f, 0.42f);
+		const float litG = std::max(static_cast<float>(baseColor.g) / 255.0f, 0.42f);
+		const float litB = std::max(static_cast<float>(baseColor.b) / 255.0f, 0.42f);
+
+		const auto clampByte = [](float val) -> unsigned char {
+			return static_cast<unsigned char>(std::clamp(static_cast<int>(std::lround(val)), 0, 255));
+		};
+
+		return Color{
+			clampByte(static_cast<float>(metalTint.r) * litR * boost),
+			clampByte(static_cast<float>(metalTint.g) * litG * boost),
+			clampByte(static_cast<float>(metalTint.b) * litB * boost),
+			baseColor.a
+		};
+	}
+
+	// 判定 Shape 641 是否為原版垂直朝向幀
+	bool IsKeyVerticalFrame(int frame)
+	{
+		switch (frame)
+		{
+		case 5:
+		case 7:
+		case 8:
+		case 10:
+		case 12:
+		case 17:
+		case 21:
+		case 24:
+		case 25:
+		case 28:
+		case 31:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	// 判定 Shape 641 是否為原版較大的華麗鑰匙幀
+	bool IsLargeOrnateKeyFrame(int frame)
+	{
+		return frame == 2 || frame == 27 || frame == 28;
+	}
+
 	// Bed covers (696/1011 frames 3-16) are cut out of a texture whose alpha is
 	// only 0 or 255. Drawn with the default shader, the empty texels still write
 	// depth and blend, so the cover hides or tints whatever is drawn behind it
@@ -300,6 +395,17 @@ void ShapeData::Init(int shape, int frame, bool shouldreset)
 		SetupDrawTypes();
 	}
 
+	// 將 Shape 641 全部 32 幀統一升級為立體 3D 鍛造鑰匙，保留原版水平／垂直擺放方向並禁用粗黑邊與調色盤切換
+	if (m_shape == 641 && m_isValid)
+	{
+		m_drawType = ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH;
+		m_customMeshName = "Models/3dmodels/gold_key_0641.obj";
+		m_meshOutline = false;
+		m_modelPaletteCycle = false;
+		m_TweakPos = Vector3{ 0.5f, 0.05f, 0.5f };
+		m_rotation = IsKeyVerticalFrame(m_frame) ? 112.0f : 22.0f;
+	}
+
 	m_customMesh = g_ResourceManager->GetModel(m_customMeshName);
 	BuildCuboidMesh();
 }
@@ -533,12 +639,14 @@ Vector3 ShapeData::GetEffectiveWorldScaling() const
 {
 	if (m_shape == 641)
 	{
-		// Frame 0 的 3D 金鑰匙模型放大 1.75 倍，其餘平面鑰匙放大 2 倍以提高場景辨識度
-		const float factor = (m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH ||
-		                      m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
-		                         ? 1.75f
-		                         : 2.0f;
-		return Vector3{ m_Scaling.x * factor, m_Scaling.y * factor, m_Scaling.z * factor };
+		// 立體 3D 金鑰匙模型採等比例縮小一半（大型華麗鑰匙 1.275x，一般鑰匙 1.125x），其餘平面備援放大 2 倍
+		if (m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH ||
+		    m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
+		{
+			const float keyScale = IsLargeOrnateKeyFrame(m_frame) ? 1.275f : 1.125f;
+			return Vector3{ keyScale, keyScale, keyScale };
+		}
+		return Vector3{ m_Scaling.x * 2.0f, m_Scaling.y * 2.0f, m_Scaling.z * 2.0f };
 	}
 	if (IsSiKeyRingShape(m_shape))
 	{
@@ -1975,6 +2083,10 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 	case ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER:
 	{
 		const Vector3 effScale = GetEffectiveWorldScaling();
+		// Shape 641 立體鑰匙套用 32 幀專屬金屬色調與流光閃爍提示
+		const Color meshDrawColor = (m_shape == 641)
+			? ApplyKeyMetallicHighlight(color, m_frame, pos)
+			: color;
 		// Most custom meshes ignore object angle (shape m_rotation only). Flag
 		// cloth 222/232/248: yaw about FlagBone00 hinge (post-Decenter local);
 		// mast 713 excluded.
@@ -2149,7 +2261,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 					}
 				}
 
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, meshDrawColor);
 
 				if (cutout)
 				{
@@ -2180,9 +2292,9 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			auto tintMaterialLighting = [&](Material& mat) -> Color {
 				const Color prev = mat.maps[MATERIAL_MAP_DIFFUSE].color;
 				mat.maps[MATERIAL_MAP_DIFFUSE].color = Color{
-					static_cast<unsigned char>((int)prev.r * color.r / 255),
-					static_cast<unsigned char>((int)prev.g * color.g / 255),
-					static_cast<unsigned char>((int)prev.b * color.b / 255),
+					static_cast<unsigned char>((int)prev.r * meshDrawColor.r / 255),
+					static_cast<unsigned char>((int)prev.g * meshDrawColor.g / 255),
+					static_cast<unsigned char>((int)prev.b * meshDrawColor.b / 255),
 					prev.a
 				};
 				return prev;
@@ -2247,7 +2359,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 					float solidCutoff = kU7GlassOpaqueCutoff;
 					SetShaderValue(g_alphaDiscard, g_alphaDiscardCutoffLoc, &solidCutoff, SHADER_UNIFORM_FLOAT);
 				}
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, meshDrawColor);
 				if (g_alphaDiscardCutoffLoc >= 0)
 				{
 					float defaultCutoff = 0.5f;
@@ -2260,7 +2372,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 				rlDisableDepthMask();
 				BeginBlendMode(BLEND_ALPHA);
 				// Same cell lighting as the opaque pass (was WHITE — ignored night).
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, effScale, meshDrawColor);
 				EndBlendMode();
 				rlEnableDepthMask();
 			}

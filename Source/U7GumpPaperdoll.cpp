@@ -760,7 +760,8 @@ void GumpPaperdoll::Update()
 
 			g_gumpManager->m_draggedObjectId = objectId;
 			g_gumpManager->m_draggingObject = true;
-			g_gumpManager->m_dropValid = true;
+			// 尚未經過地面落點計算前預設為無效，極短時間內鬆開左鍵會安全退回原裝備欄
+			g_gumpManager->m_dropValid = false;
 			g_gumpManager->m_sourceGump = this;
 			g_gumpManager->m_sourceSlotIndex = slotIndex;
 

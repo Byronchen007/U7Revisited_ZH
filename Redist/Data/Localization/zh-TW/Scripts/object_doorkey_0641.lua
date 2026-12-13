@@ -18,8 +18,9 @@ function object_doorkey_0641(eventid, objectref)
         elseif target_object_shape == 522 then
             debug_print("Attempting to unlock a locked chest.")
             if this_object_quality == target_object_quality then
-                bark(target_object, "已解鎖")
+                -- 先切換箱子形狀再顯示文字，避免 set_object_shape 內部 ClearBarks() 立即清除解鎖提示
                 set_object_shape(target_object, 800)
+                bark(target_object, "已解鎖")
                 -- If the chest was Christopher's, set a plot flag
                 if target_object_quality == 253 then
                     set_flag(62, true)

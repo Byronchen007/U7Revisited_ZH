@@ -339,7 +339,8 @@ void Gump::Update()
 		{
 			g_gumpManager->m_draggedObjectId = object->m_ID;
 			g_gumpManager->m_draggingObject = true;
-			g_gumpManager->m_dropValid = true;
+			// 尚未經過地面落點計算前預設為無效，極短時間內鬆開左鍵會安全退回原容器
+			g_gumpManager->m_dropValid = false;
 			g_gumpManager->m_sourceGump = this;
 			g_gumpManager->m_sourceSlotIndex = -1;
 

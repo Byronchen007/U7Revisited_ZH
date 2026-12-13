@@ -2,11 +2,174 @@
 #include <Geist/Logging.h>
 #include <Geist/PixelUpscaler.h>
 #include <cassert>
+#include <cstdint>
 #include <raymath.h>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 using namespace std;
+
+namespace
+{
+	// 判斷像素是否為 3D 模型圖集中常用的不透明純青色背景 RGBA(0, 255, 255, 255)
+	inline bool IsPureCyanKeyPixel(const Color& c)
+	{
+		return c.r == 0 && c.g == 255 && c.b == 255 && c.a == 255;
+	}
+
+	// 將不透明純青背景轉換為鄰近前景色彩外擴（Color Bleeding），避免 Mipmap 與雙線性過濾滲出青邊雜點
+	bool SanitizeCyanKeyBackground(Image& img)
+	{
+		if (img.data == nullptr || img.width <= 1 || img.height <= 1)
+		{
+			return false;
+		}
+
+		// 先轉為標準 RGBA8 格式以安全讀寫像素陣列
+		ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+		Color* pixels = static_cast<Color*>(img.data);
+		if (pixels == nullptr)
+		{
+			return false;
+		}
+
+		const int w = img.width;
+		const int h = img.height;
+		const int totalPixels = w * h;
+
+		int cyanCount = 0;
+		for (int i = 0; i < totalPixels; ++i)
+		{
+			if (IsPureCyanKeyPixel(pixels[i]))
+			{
+				++cyanCount;
+			}
+		}
+
+		const bool anyCornerCyan =
+			IsPureCyanKeyPixel(pixels[0]) ||
+			IsPureCyanKeyPixel(pixels[w - 1]) ||
+			IsPureCyanKeyPixel(pixels[(h - 1) * w]) ||
+			IsPureCyanKeyPixel(pixels[(h - 1) * w + (w - 1)]);
+
+		// 僅針對具備青色鍵背景特徵的模型圖集執行淨化，一般貼圖直接略過
+		if (cyanCount <= 10 || (!anyCornerCyan && cyanCount * 50 < totalPixels))
+		{
+			return false;
+		}
+
+		std::vector<uint8_t> valid(static_cast<size_t>(totalPixels), 0);
+		uint64_t sumR = 0;
+		uint64_t sumG = 0;
+		uint64_t sumB = 0;
+		int validCount = 0;
+
+		for (int i = 0; i < totalPixels; ++i)
+		{
+			const Color& c = pixels[i];
+			if (!IsPureCyanKeyPixel(c) && c.a >= 128)
+			{
+				valid[static_cast<size_t>(i)] = 1;
+				sumR += c.r;
+				sumG += c.g;
+				sumB += c.b;
+				++validCount;
+			}
+		}
+
+		if (validCount == 0)
+		{
+			return false;
+		}
+
+		const Color fallbackColor{
+			static_cast<unsigned char>(sumR / static_cast<uint64_t>(validCount)),
+			static_cast<unsigned char>(sumG / static_cast<uint64_t>(validCount)),
+			static_cast<unsigned char>(sumB / static_cast<uint64_t>(validCount)),
+			255
+		};
+
+		// 執行最多 16 輪 8 鄰域加權色彩外擴（上下左右權重 2、斜對角權重 1），維持 alpha = 255
+		static constexpr int kDx[8] = { 0, -1, 1, 0, -1, 1, -1, 1 };
+		static constexpr int kDy[8] = { -1, 0, 0, 1, -1, -1, 1, 1 };
+		static constexpr int kWeight[8] = { 2, 2, 2, 2, 1, 1, 1, 1 };
+
+		std::vector<uint8_t> nextValid = valid;
+		std::vector<Color> nextPixels(pixels, pixels + totalPixels);
+
+		for (int pass = 0; pass < 16; ++pass)
+		{
+			bool anyUpdated = false;
+			for (int y = 0; y < h; ++y)
+			{
+				for (int x = 0; x < w; ++x)
+				{
+					const int idx = y * w + x;
+					if (valid[static_cast<size_t>(idx)] != 0)
+					{
+						continue;
+					}
+
+					int accR = 0;
+					int accG = 0;
+					int accB = 0;
+					int accW = 0;
+					for (int k = 0; k < 8; ++k)
+					{
+						const int nx = x + kDx[k];
+						const int ny = y + kDy[k];
+						if (nx < 0 || nx >= w || ny < 0 || ny >= h)
+						{
+							continue;
+						}
+						const int nIdx = ny * w + nx;
+						if (valid[static_cast<size_t>(nIdx)] == 0)
+						{
+							continue;
+						}
+						const Color& nc = pixels[nIdx];
+						const int weight = kWeight[k];
+						accR += static_cast<int>(nc.r) * weight;
+						accG += static_cast<int>(nc.g) * weight;
+						accB += static_cast<int>(nc.b) * weight;
+						accW += weight;
+					}
+
+					if (accW > 0)
+					{
+						nextPixels[static_cast<size_t>(idx)] = Color{
+							static_cast<unsigned char>((accR + accW / 2) / accW),
+							static_cast<unsigned char>((accG + accW / 2) / accW),
+							static_cast<unsigned char>((accB + accW / 2) / accW),
+							255
+						};
+						nextValid[static_cast<size_t>(idx)] = 1;
+						anyUpdated = true;
+					}
+				}
+			}
+
+			if (!anyUpdated)
+			{
+				break;
+			}
+			std::copy(nextPixels.begin(), nextPixels.end(), pixels);
+			valid.swap(nextValid);
+		}
+
+		// 若仍有未擴及的遠端純青像素，全數改填前景平均色，確保 0 顆純青色背景殘留
+		for (int i = 0; i < totalPixels; ++i)
+		{
+			if (IsPureCyanKeyPixel(pixels[i]))
+			{
+				pixels[i] = fallbackColor;
+			}
+		}
+
+		return true;
+	}
+}
 
 bool RaylibModel::ModelMeshesAreFullySkinned(const Model& model)
 {
@@ -51,11 +214,12 @@ RaylibModel::RaylibModel(const std::string& filename)
 		}
 	}
 
-	// 對 3D 自訂模型貼圖進行安全高清增強與各向異性 Mipmap 過濾
-	if (IsWindowReady() && PixelUpscaler::GetScale() > 1 && m_Model.materialCount > 0 && m_Model.materials != nullptr)
+	// 對 3D 自訂模型貼圖執行純青色鍵背景淨化、安全高清增強與各向異性 Mipmap 過濾
+	if (IsWindowReady() && m_Model.materialCount > 0 && m_Model.materials != nullptr)
 	{
 		std::unordered_map<unsigned int, Texture2D> upgradedTextures;
-		const int modelScale = std::min(PixelUpscaler::GetScale(), 2);
+		const int upscaleScale = PixelUpscaler::GetScale();
+		const int modelScale = std::min(upscaleScale, 2);
 
 		for (int i = 0; i < m_Model.materialCount; ++i)
 		{
@@ -73,28 +237,49 @@ RaylibModel::RaylibModel(const std::string& filename)
 			}
 
 			Texture2D finalTex = diffTex;
-			if (diffTex.width <= 128 && diffTex.height <= 128)
+			const int origWidth = diffTex.width;
+			const int origHeight = diffTex.height;
+
+			if (origWidth <= 1024 && origHeight <= 1024)
 			{
 				Image img = LoadImageFromTexture(diffTex);
 				if (img.data != nullptr)
 				{
-					Image up = PixelUpscaler::UpscaleRgba(img, modelScale);
-					UnloadImage(img);
-					if (up.data != nullptr)
+					const bool sanitized = SanitizeCyanKeyBackground(img);
+					if (upscaleScale > 1 && origWidth <= 128 && origHeight <= 128)
 					{
-						Texture2D newTex = LoadTextureFromImage(up);
-						UnloadImage(up);
+						// 以淨化完純青背景後的圖象進行高清放大，從源頭阻絕青色混合進前景邊緣
+						Image up = PixelUpscaler::UpscaleRgba(img, modelScale);
+						if (up.data != nullptr)
+						{
+							Texture2D newTex = LoadTextureFromImage(up);
+							UnloadImage(up);
+							if (newTex.id > 0)
+							{
+								UnloadTexture(diffTex);
+								finalTex = newTex;
+							}
+						}
+					}
+					else if (sanitized)
+					{
+						// 寬度或高度大於 128 的青底模型圖集直接上傳淨化後版本
+						Texture2D newTex = LoadTextureFromImage(img);
 						if (newTex.id > 0)
 						{
 							UnloadTexture(diffTex);
 							finalTex = newTex;
 						}
 					}
+					UnloadImage(img);
 				}
 			}
 
-			GenTextureMipmaps(&finalTex);
-			SetTextureFilter(finalTex, TEXTURE_FILTER_ANISOTROPIC_4X);
+			if (upscaleScale > 1)
+			{
+				GenTextureMipmaps(&finalTex);
+				SetTextureFilter(finalTex, TEXTURE_FILTER_ANISOTROPIC_4X);
+			}
 			upgradedTextures[oldId] = finalTex;
 			diffTex = finalTex;
 		}

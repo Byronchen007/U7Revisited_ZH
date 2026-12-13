@@ -5629,6 +5629,14 @@ void U7Object::InteractiveDraw()
 			ApplyInvisibilityGhostTint(fc);
 	}
 
+	// 滑鼠停留在場景鑰匙（Shape 641）上時給予明顯暖白金色高亮回饋
+	if (m_ObjectType == 641 && g_objectUnderMousePointer == this)
+	{
+		renderColor.r = static_cast<unsigned char>(std::min(255, static_cast<int>(renderColor.r) + 95));
+		renderColor.g = static_cast<unsigned char>(std::min(255, static_cast<int>(renderColor.g) + 88));
+		renderColor.b = static_cast<unsigned char>(std::min(255, static_cast<int>(renderColor.b) + 70));
+	}
+
 	if (m_isCustomMesh) {
 		CustomMeshDraw(renderColor);
 	} else {
@@ -9969,6 +9977,7 @@ void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 		!lyingFlatCharacter
 		&& (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER);
 
+	bool hasExactMeshBox = false;
 	if (lyingFlatCharacter)
 	{
 		// Match DrawCorpseFlat. Sleep/KO billboards are centered; remains stay hotspot-placed.
@@ -10033,13 +10042,27 @@ void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 		}
 		boundingBoxAnchorPoint = Vector3Add(m_Pos, Vector3{ -dims.x + 1, 0, -dims.z + 1 });
 	}
+	else if (m_ObjectType == 641 &&
+	         (m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH ||
+	          m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER) &&
+	         m_shapeData->GetMeshWorldBounds(m_Pos, m_boundingBox))
+	{
+		// 3D 立體鑰匙使用與實際渲染網格完全同步的世界包圍盒，並確保垂直拾取厚度足以精準點選
+		m_boundingBox.max.y = std::max(m_boundingBox.max.y, m_boundingBox.min.y + 0.35f);
+		dims = Vector3Subtract(m_boundingBox.max, m_boundingBox.min);
+		boundingBoxAnchorPoint = m_boundingBox.min;
+		hasExactMeshBox = true;
+	}
 	else
 	{
 		dims = Vector3{ objectData->m_width, objectData->m_height, objectData->m_depth };
 		boundingBoxAnchorPoint = Vector3Add(m_Pos, Vector3{ -dims.x + 1, 0, -dims.z + 1 });
 	}
 
-	m_boundingBox = { boundingBoxAnchorPoint, Vector3Add(boundingBoxAnchorPoint, dims) };
+	if (!hasExactMeshBox)
+	{
+		m_boundingBox = { boundingBoxAnchorPoint, Vector3Add(boundingBoxAnchorPoint, dims) };
+	}
 
 	if (characterCentered)
 	{
@@ -10047,9 +10070,9 @@ void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 		// Flying: raise center with draw height so depth sort matches the sprite.
 		m_centerPoint = Vector3{ m_Pos.x, m_Pos.y + m_drawHeightOffset + dims.y * 0.5f, m_Pos.z };
 	}
-	else if (lyingFlatCharacter)
+	else if (lyingFlatCharacter || hasExactMeshBox)
 	{
-		// Flat body may be hotspot-offset from m_Pos; center on the drawn AABB.
+		// Flat body or 3D custom key mesh: center on the drawn AABB.
 		m_centerPoint = Vector3{
 			(m_boundingBox.min.x + m_boundingBox.max.x) * 0.5f,
 			(m_boundingBox.min.y + m_boundingBox.max.y) * 0.5f,

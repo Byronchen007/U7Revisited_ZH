@@ -1712,6 +1712,15 @@ static bool CanDragInWorld(const U7Object* obj)
 
 void MainState::HandleObjectDrag()
 {
+	// 使用鑰匙／道具／法術的綠色選取游標期間禁止抓起世界物件，避免誤觸拖曳
+	if (m_objectSelectionMode)
+	{
+		m_dragStart = { 0, 0 };
+		m_pendingDragObjectId = -1;
+		m_worldDragPressIgnored = false;
+		return;
+	}
+
 	if (!g_InputSystem->IsLButtonDown())
 	{
 		m_dragStart = { 0, 0 };
@@ -1769,7 +1778,9 @@ void MainState::HandleObjectDrag()
 
 	g_gumpManager->m_draggedObjectId = object->m_ID;
 	g_gumpManager->m_draggingObject = true;
-	g_gumpManager->m_dropValid = true;
+	// 尚未經繪製階段算出合法地面落點前先視為無效落點並重置為原座標，避免瞬間放開時將物件傳送至 (0,0,0) 或舊座標
+	g_gumpManager->m_dropValid = false;
+	g_gumpManager->m_dropPosition = object->m_Pos;
 	g_gumpManager->m_sourceGump = nullptr;
 	g_gumpManager->m_sourceSlotIndex = -1;
 	g_gumpManager->m_draggedObjectOriginalPos = object->m_Pos;
