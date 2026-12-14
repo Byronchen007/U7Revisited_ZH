@@ -247,16 +247,18 @@ static int LuaSecondSpeaker(lua_State *L)
     }
     int npc_id = luaL_checkinteger(L, 1);
     int frame = luaL_checkinteger(L, 2);
-    string secondSpeakerDialog = luaL_checkstring(L, 3);
-    NPCDebugPrint("LUA: second_speaker called with " + std::to_string(npc_id));
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_SECOND_SPEAKER;
-    step.dialog = secondSpeakerDialog;
-    step.npcId = npc_id;
-    step.frame = frame;
-    g_ConversationState->AddStep(step);
+    {
+        string secondSpeakerDialog = luaL_checkstring(L, 3);
+        NPCDebugPrint("LUA: second_speaker called with " + std::to_string(npc_id));
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_SECOND_SPEAKER;
+        step.dialog = secondSpeakerDialog;
+        step.npcId = npc_id;
+        step.frame = frame;
+        g_ConversationState->AddStep(step);
+    }
 
-    return  lua_yield(L, 0);
+    return lua_yield(L, 0);
 }
 
 // Opcode 0004
@@ -387,7 +389,6 @@ static int LuaRemoveAnswers(lua_State *L)
         lua_pop(L, 1);
         lua_newtable(L);
         lua_setglobal(L, "answers");
-        lua_setglobal(L, "answers");
         lua_getglobal(L, "answers");
     }
     if (!lua_istable(L, -1))
@@ -479,20 +480,27 @@ static int LuaGetAnswer(lua_State *L)
         return luaL_error(L, "ConversationState not initialized");
     }
 
-    lua_getglobal(L, "answer");
-    const char *selected_answer = lua_tostring(L, -1);
-    lua_pop(L, 1);
-
-    if (selected_answer && strlen(selected_answer) > 0)
+    bool hasAnswer = false;
     {
-        NPCDebugPrint("LUA: get_answer called with " + string(selected_answer));
-        lua_pushstring(L, selected_answer);
+        lua_getglobal(L, "answer");
+        const char* rawAnswer = lua_tostring(L, -1);
+        // 必須在 lua_pop 前將字串複製出來，避免 pop 後遭到 Lua GC 回收造成 Use-After-Free
+        std::string selected = rawAnswer ? rawAnswer : "";
+        lua_pop(L, 1);
 
-        // Clear the global answer after reading it so next get_answer() will yield
-        lua_pushnil(L);
-        lua_setglobal(L, "answer");
+        if (!selected.empty())
+        {
+            hasAnswer = true;
+            NPCDebugPrint("LUA: get_answer called with " + selected);
+            lua_pushstring(L, selected.c_str());
+
+            // Clear the global answer after reading it so next get_answer() will yield
+            lua_pushnil(L);
+            lua_setglobal(L, "answer");
+        }
     }
-    else
+
+    if (!hasAnswer)
     {
         DebugPrint("Warning: get_answer called with no answer set, yielding");
         return lua_yield(L, 0);
@@ -517,15 +525,17 @@ static int LuaCmps(lua_State *L)
 
     // Get the global answer (without clearing it, unlike get_answer())
     lua_getglobal(L, "answer");
-    const char *selected_answer = lua_tostring(L, -1);
+    const char *raw_answer = lua_tostring(L, -1);
+    // 必須在 lua_pop 前完成字串複製，避免 pop 後遭到 GC 回收
+    bool hasAnswer = (raw_answer != nullptr);
+    std::string saString = hasAnswer ? raw_answer : "";
     lua_pop(L, 1);
 
     // Compare (case-insensitive). Also match any additional string args
     // so cmps("a", "b", "c") is true when the answer equals any of them.
     bool matches = false;
-    if (selected_answer)
+    if (hasAnswer)
     {
-        std::string saString = selected_answer;
         std::transform(saString.begin(), saString.end(), saString.begin(),
             [](unsigned char c) { return std::tolower(c); });
 
@@ -560,27 +570,30 @@ static int LuaAskYesNo(lua_State *L)
     }
     if (g_LuaDebug) NPCDebugPrint("LUA: ask_yes_no called");
 
-    // Create the yes/no step
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
-
-    // Question is optional - if not provided, use empty string
-    if (lua_gettop(L) >= 1 && lua_isstring(L, 1))
     {
-        step.dialog = lua_tostring(L, 1);
-    }
-    else
-    {
-        step.dialog = "";
-    }
+        // 確保 C++ 區域物件在 lua_yield(longjmp) 前離開作用域並完成解構
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
 
-    step.answers.push_back(Localization::GetUiText("yes", "Yes"));
-    step.answers.push_back(Localization::GetUiText("no", "No"));
-    step.npcId = 0;
-    step.frame = 0;
-    g_ConversationState->AddStep(step);
+        // Question is optional - if not provided, use empty string
+        if (lua_gettop(L) >= 1 && lua_isstring(L, 1))
+        {
+            const char* rawQ = lua_tostring(L, 1);
+            step.dialog = rawQ ? rawQ : "";
+        }
+        else
+        {
+            step.dialog = "";
+        }
 
-    if (g_LuaDebug) NPCDebugPrint("LUA: ask_yes_no called with question: " + string(step.dialog));
+        step.answers.push_back(Localization::GetUiText("yes", "Yes"));
+        step.answers.push_back(Localization::GetUiText("no", "No"));
+        step.npcId = 0;
+        step.frame = 0;
+        g_ConversationState->AddStep(step);
+
+        if (g_LuaDebug) NPCDebugPrint("LUA: ask_yes_no called with question: " + string(step.dialog));
+    }
 
     // Yield the coroutine
     return lua_yield(L, 0);
@@ -594,18 +607,20 @@ static int LuaSelectPartyMemberByName(lua_State *L)
     }
     if (g_LuaDebug) NPCDebugPrint("LUA: choose_party_member_by_name");
 
-    // Create the yes/no step
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
-    step.dialog =  luaL_checkstring(L, 1);;
-    step.answers.push_back(g_Player->GetPlayerName());
-    for (int i = 1; i < g_Player->GetPartyMemberNames().size(); ++i)
     {
-        step.answers.push_back(g_Player->GetPartyMemberNames()[i]);
+        // 確保 C++ 區域物件在 lua_yield(longjmp) 前離開作用域並完成解構
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
+        step.dialog = luaL_checkstring(L, 1);
+        step.answers.push_back(g_Player->GetPlayerName());
+        for (int i = 1; i < g_Player->GetPartyMemberNames().size(); ++i)
+        {
+            step.answers.push_back(g_Player->GetPartyMemberNames()[i]);
+        }
+        step.npcId = 0;
+        step.frame = 0;
+        g_ConversationState->AddStep(step);
     }
-    step.npcId = 0;
-    step.frame = 0;
-    g_ConversationState->AddStep(step);
 
     // Yield the coroutine
     return lua_yield(L, 0);
@@ -628,36 +643,39 @@ static int LuaAskAnswer(lua_State *L)
                          lua_typename(L, lua_type(L, 1)));
     }
 
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
-    step.dialog = ""; // No question, just answers
-
-    // Table: iterate over elements and add all as answers
-    int table_len = lua_rawlen(L, 1);
-    for (int i = 1; i <= table_len; ++i)
     {
-        lua_rawgeti(L, 1, i); // Push table[i]
-        if (lua_isstring(L, -1))
-        {
-            const char *answer = lua_tostring(L, -1);
-            if (answer == nullptr)
-            {
-                lua_pop(L, 1);
-                return luaL_error(L, "ask_answer: lua_tostring returned nullptr at index %d", i);
-            }
-            step.answers.push_back(answer);
-    }
-        else
-        {
-            std::cout << "Warning: Non-string element at index " << i << " ignored\n";
-        }
-        lua_pop(L, 1); // Pop table[i]
-    }
+        // 確保 C++ 區域物件在 lua_yield(longjmp) 前完成解構
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
+        step.dialog = ""; // No question, just answers
 
-    std::reverse(step.answers.begin(), step.answers.end());
-    step.npcId = 0;
-    step.frame = 0;
-    g_ConversationState->AddStep(step);
+        // Table: iterate over elements and add all as answers
+        int table_len = lua_rawlen(L, 1);
+        for (int i = 1; i <= table_len; ++i)
+        {
+            lua_rawgeti(L, 1, i); // Push table[i]
+            if (lua_isstring(L, -1))
+            {
+                const char *answer = lua_tostring(L, -1);
+                if (answer == nullptr)
+                {
+                    lua_pop(L, 1);
+                    return luaL_error(L, "ask_answer: lua_tostring returned nullptr at index %d", i);
+                }
+                step.answers.push_back(answer);
+            }
+            else
+            {
+                std::cout << "Warning: Non-string element at index " << i << " ignored\n";
+            }
+            lua_pop(L, 1); // Pop table[i]
+        }
+
+        std::reverse(step.answers.begin(), step.answers.end());
+        step.npcId = 0;
+        step.frame = 0;
+        g_ConversationState->AddStep(step);
+    }
 
     // Yield the coroutine
     return lua_yield(L, 0);
@@ -678,44 +696,46 @@ static int LuaAskMultipleChoice(lua_State *L)
                          lua_typename(L, lua_type(L, 1)));
     }
 
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
-
-
-    // Create the yes/no step
-    // Table: iterate over elements and add strings
-    int table_len = lua_rawlen(L, 1);
-    for (int i = 1; i <= table_len; ++i)
     {
-        lua_rawgeti(L, 1, i); // Push table[i]
-        if (lua_isstring(L, -1))
+        // 確保 C++ 區域物件在 lua_yield(longjmp) 前完成解構
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_MULTIPLE_CHOICE;
+
+        // Create the yes/no step
+        // Table: iterate over elements and add strings
+        int table_len = lua_rawlen(L, 1);
+        for (int i = 1; i <= table_len; ++i)
         {
-            const char *answer = lua_tostring(L, -1);
-            if (answer == nullptr)
+            lua_rawgeti(L, 1, i); // Push table[i]
+            if (lua_isstring(L, -1))
             {
-                lua_pop(L, 1);
-                return luaL_error(L, "ask_multiple_choice: lua_tostring returned nullptr at index %d", i);
-            }
-            if (i == 1) // Question
-            {
-                step.dialog = answer;
+                const char *answer = lua_tostring(L, -1);
+                if (answer == nullptr)
+                {
+                    lua_pop(L, 1);
+                    return luaL_error(L, "ask_multiple_choice: lua_tostring returned nullptr at index %d", i);
+                }
+                if (i == 1) // Question
+                {
+                    step.dialog = answer;
+                }
+                else
+                {
+                    step.answers.push_back(answer);
+                }
             }
             else
             {
-                step.answers.push_back(answer);
+                std::cout << "Warning: Non-string element at index " << i << " ignored\n";
             }
-    }
-        else
-        {
-            std::cout << "Warning: Non-string element at index " << i << " ignored\n";
+            lua_pop(L, 1); // Pop table[i]
         }
-        lua_pop(L, 1); // Pop table[i]
-    }
 
-    std::reverse(step.answers.begin(), step.answers.end());
-    step.npcId = 0;
-    step.frame = 0;
-    g_ConversationState->AddStep(step);
+        std::reverse(step.answers.begin(), step.answers.end());
+        step.npcId = 0;
+        step.frame = 0;
+        g_ConversationState->AddStep(step);
+    }
 
     // Yield the coroutine
     return lua_yield(L, 0);
@@ -732,38 +752,43 @@ static int LuaGetPurchaseOption(lua_State *L)
     }
     if (g_LuaDebug) NPCDebugPrint("LUA: get_purchase_option called");
 
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_GET_PURCHASE_OPTION;
-
-
-    // Create the yes/no step
-    // Table: iterate over elements and add strings
-    int table_len = lua_rawlen(L, 1);
-    for (int i = 1; i <= table_len; ++i)
     {
-        lua_rawgeti(L, 1, i); // Push table[i]
-        if (lua_isstring(L, -1))
+        // 確保 C++ 區域物件在 lua_yield(longjmp) 前完成解構
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_GET_PURCHASE_OPTION;
+
+        // Create the yes/no step
+        // Table: iterate over elements and add strings
+        int table_len = lua_rawlen(L, 1);
+        for (int i = 1; i <= table_len; ++i)
         {
-            const char *answer = lua_tostring(L, -1);
-            if (i == 1) // Question
+            lua_rawgeti(L, 1, i); // Push table[i]
+            if (lua_isstring(L, -1))
             {
-                step.dialog = answer;
+                const char *answer = lua_tostring(L, -1);
+                if (answer != nullptr)
+                {
+                    if (i == 1) // Question
+                    {
+                        step.dialog = answer;
+                    }
+                    else
+                    {
+                        step.answers.insert(step.answers.begin(), answer);
+                    }
+                }
             }
             else
             {
-                step.answers.insert(step.answers.begin(), answer);
+                std::cout << "Warning: Non-string element at index " << i << " ignored\n";
             }
-    }
-        else
-        {
-            std::cout << "Warning: Non-string element at index " << i << " ignored\n";
+            lua_pop(L, 1); // Pop table[i]
         }
-        lua_pop(L, 1); // Pop table[i]
-    }
 
-    step.npcId = 0;
-    step.frame = 0;
-    g_ConversationState->AddStep(step);
+        step.npcId = 0;
+        step.frame = 0;
+        g_ConversationState->AddStep(step);
+    }
 
     // Yield the coroutine
     return lua_yield(L, 0);
@@ -779,17 +804,21 @@ static int LuaAskNumber(lua_State *L)
     }
     if (g_LuaDebug) NPCDebugPrint("LUA: ask_number called");
 
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_GET_AMOUNT_FROM_NUMBER_BAR;
-    step.dialog = lua_tostring(L, 1);;
-    step.data.clear();
-    step.data.push_back(luaL_checkinteger(L, 2));;
-    step.data.push_back(luaL_checkinteger(L, 3));;
-    step.data.push_back(luaL_checkinteger(L, 4));;
+    {
+        // 防範 lua_tostring(L, 1) 回傳 nullptr，且讓 step 在 lua_yield(longjmp) 前完成解構
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_GET_AMOUNT_FROM_NUMBER_BAR;
+        const char* rawDialog = lua_tostring(L, 1);
+        step.dialog = rawDialog ? rawDialog : "";
+        step.data.clear();
+        step.data.push_back(luaL_checkinteger(L, 2));
+        step.data.push_back(luaL_checkinteger(L, 3));
+        step.data.push_back(luaL_checkinteger(L, 4));
 
-    step.npcId = 0;
-    step.frame = 0;
-    g_ConversationState->AddStep(step);
+        step.npcId = 0;
+        step.frame = 0;
+        g_ConversationState->AddStep(step);
+    }
 
     // Yield the coroutine
     return lua_yield(L, 0);
@@ -2428,9 +2457,11 @@ static int LuaEndConversation(lua_State *L)
     if (!g_ConversationState) {
         return luaL_error(L, "ConversationState not initialized");
     }
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_END_CONVERSATION;
-    g_ConversationState->AddStep(step);
+    {
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_END_CONVERSATION;
+        g_ConversationState->AddStep(step);
+    }
 
     return lua_yield(L, 0);
 }
@@ -6459,16 +6490,18 @@ static int LuaInputNumericValue(lua_State *L)
         return 1;
     }
 
-    ConversationState::ConversationStep step;
-    step.type = ConversationState::ConversationStepType::STEP_GET_AMOUNT_FROM_NUMBER_BAR;
-    step.dialog = "";
-    step.data.clear();
-    step.data.push_back(minValue);
-    step.data.push_back(maxValue);
-    step.data.push_back(std::max(minValue, std::min(defaultValue, maxValue)));
-    step.npcId = 0;
-    step.frame = 0;
-    g_ConversationState->AddStep(step);
+    {
+        ConversationState::ConversationStep step;
+        step.type = ConversationState::ConversationStepType::STEP_GET_AMOUNT_FROM_NUMBER_BAR;
+        step.dialog = "";
+        step.data.clear();
+        step.data.push_back(minValue);
+        step.data.push_back(maxValue);
+        step.data.push_back(std::max(minValue, std::min(defaultValue, maxValue)));
+        step.npcId = 0;
+        step.frame = 0;
+        g_ConversationState->AddStep(step);
+    }
 
     return lua_yield(L, 0);
 }

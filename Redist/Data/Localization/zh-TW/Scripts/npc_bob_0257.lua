@@ -31,7 +31,7 @@ function npc_bob_0257(eventid, objectref)
                     table.insert(var_0001, "Blackbird")
                 end
                 var_0002 = ask_multiple_choice(var_0001)
-                if var_0002 == "黑鳥" then
+                if var_0002 == "Blackbird" or var_0002 == "黑鳥" then
                     debug_print("Attempting to raise portcullis")
                     set_flag(61, true)
                     var_0003 = true

@@ -60,10 +60,10 @@ function utility_finnigan_report()
     if not get_flag(98) then
         var_884_0002 = {"「這個惡徒長什麼模樣？」", "眼罩", "木腿", "傷疤", "我不知道"}
         if get_flag(67) then
-            table.insert(var_884_0002, "hook")
+            table.insert(var_884_0002, "鐵鉤")
         end
         var_884_0003 = ask_multiple_choice(var_884_0002)
-        if var_884_0003 == "鐵鉤" then
+        if var_884_0003 == "鐵鉤" or var_884_0003 == "hook" then
             set_flag(98, true)
         else
             add_dialogue("「這回答可不能讓人滿意……」")
@@ -73,10 +73,10 @@ function utility_finnigan_report()
     if not get_flag(99) then
         var_884_0002 = {"「唔。有找到這名惡徒下落的線索嗎？」", "沒人看見他", "他可能在任何地方", "我不知道"}
         if get_flag(64) then
-            table.insert(var_884_0002, "Crown Jewel")
+            table.insert(var_884_0002, "皇冠寶石號")
         end
         var_884_0004 = ask_multiple_choice(var_884_0002)
-        if var_884_0004 == "Crown Jewel" then
+        if var_884_0004 == "皇冠寶石號" or var_884_0004 == "Crown Jewel" then
             set_flag(99, true)
             add_dialogue("鎮長露出了滿意的神色。")
             add_dialogue("「看來你正全力以赴地追查這起案件。依我看，你應該動身前往 Britain ，看看能否找到這個鐵鉤男。」")

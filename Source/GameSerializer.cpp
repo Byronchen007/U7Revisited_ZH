@@ -1448,6 +1448,12 @@ namespace
 				put(k + "lastSchedule", std::to_string(o.m_lastSchedule));
 				put(k + "conversation", o.m_hasConversationTree ? "1" : "0");
 			}
+			else if (o.m_usecodeObjectSchedule || o.m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER)
+			{
+				// 比對動物／怪物及 Usecode 物件的自主活動排程狀態
+				put(k + "usecodeSchedule", o.m_usecodeObjectSchedule ? "1" : "0");
+				put(k + "activity", std::to_string(o.m_currentActivity));
+			}
 			if (o.m_fireFieldTurnsRemaining > 0 || o.m_fireFieldEndsAt > 0.0f)
 				put(k + "fireField", std::to_string(o.m_fireFieldTurnsRemaining) + "/" + Remaining(o.m_fireFieldEndsAt));
 			if (o.m_UnitType == U7Object::UnitTypes::UNIT_TYPE_EGG)

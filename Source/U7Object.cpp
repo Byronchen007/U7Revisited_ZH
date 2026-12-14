@@ -13417,6 +13417,14 @@ json U7Object::SaveToJson() const
 			j["eggAlly"] = true;
 	}
 
+	// 保存動物／怪物及 Usecode 物件的自主活動排程狀態，避免讀檔後無法自己活動
+	if (m_UnitType != UnitTypes::UNIT_TYPE_NPC &&
+		(m_usecodeObjectSchedule || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER))
+	{
+		j["usecodeObjectSchedule"] = m_usecodeObjectSchedule;
+		j["currentActivity"] = m_currentActivity;
+	}
+
 	// Full NPC-specific fields
 	if (m_UnitType == UnitTypes::UNIT_TYPE_NPC && m_NPCData != nullptr)
 	{
@@ -13729,6 +13737,31 @@ U7Object* U7Object::LoadFromJson(const json& j)
 		obj->m_magic = j.value("magic", 0.0f);
 		obj->m_Team = j.value("team", 0);
 		obj->m_eggAlly = j.value("eggAlly", false);
+
+		// 還原動物／怪物自主活動排程；向下相容舊存檔（未紀錄欄位時比照 MonsterEgg 預設恢復為漫步活動 12）
+		if (j.contains("usecodeObjectSchedule") || j.contains("currentActivity"))
+		{
+			const unsigned int savedActivity = j.value("currentActivity", 12u);
+			obj->m_currentActivity = (savedActivity <= 31u) ? savedActivity : 12u;
+			if (j.contains("usecodeObjectSchedule"))
+				obj->m_usecodeObjectSchedule = j["usecodeObjectSchedule"].get<bool>();
+			else
+				obj->m_usecodeObjectSchedule = IsMonsterShape(obj->m_ObjectType) && obj->m_currentActivity <= 31u;
+		}
+		else
+		{
+			obj->m_currentActivity = 12u;
+			obj->m_usecodeObjectSchedule = IsMonsterShape(obj->m_ObjectType);
+		}
+		obj->m_usecodeObjectLastActivity = -1;
+	}
+	else if (j.value("usecodeObjectSchedule", false))
+	{
+		// 還原 Usecode 驅動物件的自主活動排程（例如會自行移動的非 NPC 角色）
+		const unsigned int savedActivity = j.value("currentActivity", 15u);
+		obj->m_currentActivity = (savedActivity <= 31u) ? savedActivity : 15u;
+		obj->InitUsecodeObjectSchedule();
+		obj->m_usecodeObjectLastActivity = -1;
 	}
 
 	// After NPCInit / MonsterInit. Older saves have no maxHp: NPCs keep the

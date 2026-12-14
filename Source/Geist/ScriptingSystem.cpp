@@ -105,7 +105,7 @@ void ScriptingSystem::Update()
         lua_State* co = lua_tothread(m_luaState, -1);
         lua_pop(m_luaState, 1);
 
-        if (lua_status(co) != LUA_YIELD)
+        if (!co || lua_status(co) != LUA_YIELD)
         {
             to_cleanup.push_back(pair.first);
         }
@@ -246,6 +246,7 @@ void ScriptingSystem::LoadScript(const std::string& path)
         int stopper = 0;
     }
 
+    const int savedTop = lua_gettop(m_luaState);
     if (luaL_dofile(m_luaState, path.c_str()) != LUA_OK)
     {
        stringstream st;
@@ -253,12 +254,13 @@ void ScriptingSystem::LoadScript(const std::string& path)
 
        std::cerr << st.str();
         DebugPrint(st.str());
-        lua_pop(m_luaState, 1);
     }
     else
     {
         DebugPrint("Loaded script: " + path);
     }
+    // 確保無論載入成功或失敗，皆清除頂層回傳值與錯誤訊息，避免污染主 Lua 堆疊
+    lua_settop(m_luaState, savedTop);
 
     string thispath = path;
     m_scriptFiles.push_back(make_pair(func_name, thispath));
@@ -287,7 +289,7 @@ void ScriptingSystem::AddScript(const std::string& func_name, const vector<LuaAr
         co = lua_tothread(m_luaState, -1);
         lua_pop(m_luaState, 1);
 
-        if (lua_status(co) != LUA_YIELD)
+        if (!co || lua_status(co) != LUA_YIELD)
         {
             CleanupCoroutine(func_name); // Changed
             co = nullptr;
@@ -307,6 +309,15 @@ void ScriptingSystem::AddScript(const std::string& func_name, const vector<LuaAr
             lua_pop(co, 1);
             CleanupCoroutine(func_name); // Changed
             Log( "Function " + func_name + " is not a function.");
+            // 函式不存在時必須立即返回，避免繼續對已釋放的協程堆疊壓入參數
+            return;
+        }
+
+        if (!lua_checkstack(co, static_cast<int>(args.size()) + 4))
+        {
+            lua_pop(co, 1);
+            CleanupCoroutine(func_name);
+            return;
         }
 
         for (const auto& arg : args)
@@ -395,7 +406,7 @@ string ScriptingSystem::CallScript(const string& func_name, const vector<LuaArg>
         co = lua_tothread(m_luaState, -1);
         lua_pop(m_luaState, 1);
 
-        if (lua_status(co) != LUA_YIELD)
+        if (!co || lua_status(co) != LUA_YIELD)
         {
             CleanupCoroutine(func_name); // Changed
             co = nullptr;
@@ -417,6 +428,13 @@ string ScriptingSystem::CallScript(const string& func_name, const vector<LuaArg>
             return "Function " + func_name + " is not a function.";
         }
 
+        if (!lua_checkstack(co, static_cast<int>(args.size()) + 4))
+        {
+            lua_pop(co, 1);
+            CleanupCoroutine(func_name);
+            return "Lua stack overflow";
+        }
+
         for (const auto& arg : args)
         {
             std::visit([&](const auto& value) {
@@ -435,6 +453,12 @@ string ScriptingSystem::CallScript(const string& func_name, const vector<LuaArg>
     }
     else
     {
+        if (!lua_checkstack(co, static_cast<int>(args.size()) + 4))
+        {
+            CleanupCoroutine(func_name);
+            return "Lua stack overflow";
+        }
+
         for (const auto& arg : args)
         {
             std::visit([&](const auto& value) {
@@ -476,13 +500,18 @@ string ScriptingSystem::CallScript(const string& func_name, const vector<LuaArg>
 
     if (status == LUA_YIELD)
     {
+        // 清理此次 lua_yield 回傳於協程堆疊上的暫存值，防止長時間掛機導致堆疊溢位
+        if (nresults > 0)
+        {
+            lua_pop(co, nresults);
+        }
         return "";
     }
     else if (status != LUA_OK)
     {
         const char* error = lua_tostring(co, -1);
-        lua_pop(co, 1);
         string errorMsg = error ? error : "Unknown error";
+        lua_pop(co, 1);
         DebugPrint("LUA ERROR in script '" + func_name + "': " + errorMsg);
         CleanupCoroutine(func_name); // Changed
         // record error telemetry and set a short cooldown to avoid immediate retries
@@ -496,7 +525,11 @@ string ScriptingSystem::CallScript(const string& func_name, const vector<LuaArg>
     {
         if (lua_isstring(co, -1))
         {
-            result = lua_tostring(co, -1);
+            const char* str = lua_tostring(co, -1);
+            if (str)
+            {
+                result = str;
+            }
         }
         else if (lua_isboolean(co, -1))
         {
@@ -527,7 +560,7 @@ bool ScriptingSystem::IsCoroutineYielded(const string& func_name) const
     lua_rawgeti(m_luaState, LUA_REGISTRYINDEX, it->second);
     lua_State* co = lua_tothread(m_luaState, -1);
     lua_pop(m_luaState, 1);
-    return lua_status(co) == LUA_YIELD;
+    return co != nullptr && lua_status(co) == LUA_YIELD;
 }
 
 string ScriptingSystem::ResumeCoroutine(const string& func_name, const vector<LuaArg>& args)
@@ -558,10 +591,16 @@ string ScriptingSystem::ResumeCoroutine(const string& func_name, const vector<Lu
     lua_State* co = lua_tothread(m_luaState, -1);
     lua_pop(m_luaState, 1);
 
-    if (lua_status(co) != LUA_YIELD)
+    if (!co || lua_status(co) != LUA_YIELD)
     {
         CleanupCoroutine(func_name); // Changed
         return "Coroutine for " + func_name + " is not yielded.";
+    }
+
+    if (!lua_checkstack(co, static_cast<int>(args.size()) + 4))
+    {
+        CleanupCoroutine(func_name);
+        return "Lua stack overflow";
     }
 
     for (const auto& arg : args)
@@ -603,13 +642,18 @@ string ScriptingSystem::ResumeCoroutine(const string& func_name, const vector<Lu
 
     if (status == LUA_YIELD)
     {
+        // 清理此次 lua_yield 回傳於協程堆疊上的暫存值，避免協程長期運行堆疊溢位
+        if (nresults > 0)
+        {
+            lua_pop(co, nresults);
+        }
         return "";
     }
     else if (status != LUA_OK)
     {
         const char* error = lua_tostring(co, -1);
-        lua_pop(co, 1);
         string errorMsg = error ? error : "Unknown error";
+        lua_pop(co, 1);
         DebugPrint("LUA ERROR in script '" + func_name + "': " + errorMsg);
         CleanupCoroutine(func_name); // Changed
         m_totalScriptErrors.fetch_add(1);
@@ -622,7 +666,11 @@ string ScriptingSystem::ResumeCoroutine(const string& func_name, const vector<Lu
     {
         if (lua_isstring(co, -1))
         {
-            result = lua_tostring(co, -1);
+            const char* str = lua_tostring(co, -1);
+            if (str)
+            {
+                result = str;
+            }
         }
         else if (lua_isboolean(co, -1))
         {
@@ -644,7 +692,10 @@ void ScriptingSystem::CleanupCoroutine(const string& func_name)
     auto it = m_activeCoroutines.find(func_name);
     if (it != m_activeCoroutines.end())
     {
-        luaL_unref(m_luaState, LUA_REGISTRYINDEX, it->second);
+        if (m_luaState)
+        {
+            luaL_unref(m_luaState, LUA_REGISTRYINDEX, it->second);
+        }
         m_activeCoroutines.erase(it);
     }
 
@@ -654,7 +705,11 @@ void ScriptingSystem::CleanupCoroutine(const string& func_name)
     auto wit = m_waiters.find(func_name);
     if (wit != m_waiters.end())
     {
-        for (const std::string& waiter_name : wit->second)
+        // 先移出並刪除表項，避免遞迴 CleanupCoroutine 或 lua_resume 修改 m_waiters 導致迭代器失效
+        std::vector<std::string> waiters = std::move(wit->second);
+        m_waiters.erase(wit);
+
+        for (const std::string& waiter_name : waiters)
         {
             auto w_it = m_activeCoroutines.find(waiter_name);
             if (w_it != m_activeCoroutines.end())
@@ -662,24 +717,40 @@ void ScriptingSystem::CleanupCoroutine(const string& func_name)
                 lua_rawgeti(m_luaState, LUA_REGISTRYINDEX, w_it->second);
                 lua_State* co = lua_tothread(m_luaState, -1);
                 lua_pop(m_luaState, 1);
-                int nres;
+                if (!co)
+                {
+                    CleanupCoroutine(waiter_name);
+                    continue;
+                }
+                int nres = 0;
                 int status = lua_resume(co, m_luaState, 0, &nres);  // Pass m_luaState as 'from' state.
-                if (status == LUA_ERRRUN)
+                if (status == LUA_YIELD)
+                {
+                    if (nres > 0)
+                    {
+                        lua_pop(co, nres);
+                    }
+                }
+                else if (status != LUA_OK)
                 {
                     const char* err = lua_tostring(co, -1);
+                    std::string errMsg = err ? err : "unknown";
                     lua_pop(co, 1);
-                    Log("Resume error in waiter " + waiter_name + ": " + (err ? err : "unknown"));
+                    Log("Resume error in waiter " + waiter_name + ": " + errMsg);
                     CleanupCoroutine(waiter_name);
                 }
-                else if (status == LUA_OK)
+                else
                 {
+                    if (nres > 0)
+                    {
+                        lua_pop(co, nres);
+                    }
                     // Waiter completed after resume
                     CleanupCoroutine(waiter_name);
                 }
                 // If still yielded, leave it active
             }
         }
-        m_waiters.erase(wit);
     }
 }
 
@@ -702,7 +773,10 @@ bool ScriptingSystem::GetFlag(int flag_id)
 
 void ScriptingSystem::SetAnswer(const std::string& answer)
 {
-    lua_getglobal(m_luaState, "answer");
+    if (!m_luaState || !lua_checkstack(m_luaState, 2))
+    {
+        return;
+    }
     if (answer == "nil")
     {
         lua_pushnil(m_luaState);
@@ -717,6 +791,10 @@ void ScriptingSystem::SetAnswer(const std::string& answer)
 std::vector<std::string> ScriptingSystem::GetAnswers()
 {
     std::vector<std::string> answers;
+    if (!m_luaState || !lua_checkstack(m_luaState, 4))
+    {
+        return answers;
+    }
     lua_getglobal(m_luaState, "answers");
     if (lua_istable(m_luaState, -1))
     {
@@ -725,7 +803,11 @@ std::vector<std::string> ScriptingSystem::GetAnswers()
         {
             if (lua_isstring(m_luaState, -1))
             {
-                answers.push_back(lua_tostring(m_luaState, -1));
+                const char* str = lua_tostring(m_luaState, -1);
+                if (str)
+                {
+                    answers.push_back(str);
+                }
             }
             lua_pop(m_luaState, 1);
         }

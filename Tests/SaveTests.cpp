@@ -8,6 +8,7 @@
 #include "ShapeData.h"
 #include "Geist/Globals.h"
 #include "Geist/ResourceManager.h"
+#include "../ThirdParty/nlohmann/json.hpp"
 #include <cstring>
 #include <iostream>
 #include <sstream>
@@ -55,13 +56,19 @@ int main()
 {
 	g_ResourceManager = std::make_unique<ResourceManager>();
 	g_World.assign(3072, std::vector<unsigned short>(3072, 4));
-	for (int s : { 721, 900, 901, 902 })
+	for (int s : { 721, 900, 901, 902, 496 })
 	{
 		ObjectData& d = g_objectDataTable[s];
 		d.m_width = 1; d.m_depth = 1; d.m_height = 1;
 		for (int f = 0; f < 32; ++f)
 			g_shapeTable[s][f].m_shape = s;
 	}
+	// 註冊 shape 496（狗）為有效怪物／動物形狀，讓 MonsterInit 與讀檔還原排程能正常啟用
+	MonsterData dogData{};
+	dogData.m_shape = 496;
+	dogData.m_name = "Dog";
+	g_monsterData.push_back(dogData);
+
 	g_isObjectMoveable[901] = 1;   // a pickup; 900 and 902 are fixed scenery
 
 	auto makeNpc = [](int npcId, int objId, float x, const char* name)
@@ -90,6 +97,16 @@ int main()
 	AddObject(900, 0, 21, 111, 0, 110);   // scenery B (will be removed)
 	AddObject(900, 0, 22, 112, 0, 110);   // scenery D (untouched)
 	AddObject(901, 0, 30, 120, 0, 120);   // pickup
+	// 建立一隻自主放牧（graze=24）的動物，驗證讀檔後仍能繼續自主活動
+	U7Object* dog = AddObject(496, 0, 50, 115.5f, 0.0f, 115.5f);
+	dog->m_UnitType = U7Object::UnitTypes::UNIT_TYPE_MONSTER;
+	dog->m_Team = 0;
+	dog->m_hp = 6.0f;
+	dog->m_BaseMaxHP = 6.0f;
+	dog->m_currentActivity = 24u;
+	dog->m_usecodeObjectSchedule = true;
+	dog->MonsterInit();
+	dog->SetPos(Vector3{ 115.5f, 0.0f, 115.5f });
 	g_CurrentUnitID = 100;
 	Expect(Obj(20)->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_STATIC, "test scenery is fixed scenery");
 	Expect(Obj(30)->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_STATIC, "test pickup is not");
@@ -130,6 +147,11 @@ int main()
 	Expect(Obj(40) && Obj(40)->m_ObjectType == 902 && Obj(40)->m_Pos.x == 130.0f, "scenery made before the save comes back");
 	Expect(Obj(41) == nullptr, "scenery made after the save is gone");
 	Expect(Obj(30) && Obj(30)->m_Pos.x == 125.0f, "pickup is where it was saved");
+	Expect(Obj(50) && Obj(50)->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER,
+	       "animal keeps MONSTER unit type after load");
+	Expect(Obj(50) && Obj(50)->m_usecodeObjectSchedule && Obj(50)->m_currentActivity == 24u &&
+	       Obj(50)->m_usecodeObjectLastActivity == -1,
+	       "animal restores usecode schedule and saved activity after load");
 
 	// A second save of the loaded world matches the first.
 	std::stringstream again;
@@ -153,6 +175,27 @@ int main()
 	Expect(iolo->str == 77, "a refused load leaves NPC records alone");
 	Expect(g_objectList.size() == before, "a refused load leaves the objects alone");
 	Expect(StrayChunkPointers() == 0, "a refused load leaves no dangling chunk pointers");
+
+	// 模擬不含 usecodeObjectSchedule / currentActivity 的既有舊存檔，確認動物會自動恢復漫步活動（12）
+	nlohmann::json legacyJson = nlohmann::json::parse(text);
+	bool foundScheduleField = false;
+	bool foundActivityField = false;
+	for (auto& objJson : legacyJson["objects"])
+	{
+		if (objJson.value("id", -1) == 50)
+		{
+			foundScheduleField = objJson.erase("usecodeObjectSchedule") > 0;
+			foundActivityField = objJson.erase("currentActivity") > 0;
+		}
+	}
+	Expect(foundScheduleField, "save contains animal usecodeObjectSchedule field");
+	Expect(foundActivityField, "save contains animal currentActivity field");
+	std::istringstream legacyIn(legacyJson.dump());
+	Expect(GameSerializer::LoadFromStream(legacyIn), "legacy save without animal schedule loads cleanly");
+	RebuildChunks();
+	Expect(Obj(50) && Obj(50)->m_usecodeObjectSchedule && Obj(50)->m_currentActivity == 12u &&
+	       Obj(50)->m_usecodeObjectLastActivity == -1,
+	       "legacy save defaults animal to active wander schedule (12) on load");
 
 	std::cout << (s_fail == 0 ? "All save tests passed\n" : std::to_string(s_fail) + " FAILED\n");
 	return s_fail == 0 ? 0 : 1;

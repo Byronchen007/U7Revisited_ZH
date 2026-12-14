@@ -325,6 +325,129 @@ static void TestNpcResume()
            "queued NPC resumes on the next frame with its own key");
 }
 
+// 驗證反覆呼叫 SetAnswer 不會在主 m_luaState 累積殘留槽位並導致寫穿堆積
+static void TestSetAnswerDoesNotOverflowMainStack()
+{
+    ScriptingSystem scripts;
+    Expect(lua_gettop(scripts.m_luaState) == 0, "initial main Lua stack top is 0");
+
+    for (int i = 0; i < 500; ++i)
+    {
+        scripts.SetAnswer("選項_" + std::to_string(i));
+        Expect(lua_gettop(scripts.m_luaState) == 0, "SetAnswer value leaves main Lua stack clean");
+
+        if ((i % 25) == 0)
+        {
+            lua_newtable(scripts.m_luaState);
+            lua_pushstring(scripts.m_luaState, ("選項_" + std::to_string(i)).c_str());
+            lua_setfield(scripts.m_luaState, -2, "key");
+            lua_pop(scripts.m_luaState, 1);
+            lua_gc(scripts.m_luaState, LUA_GCCOLLECT, 0);
+        }
+
+        scripts.SetAnswer("nil");
+        Expect(lua_gettop(scripts.m_luaState) == 0, "SetAnswer nil leaves main Lua stack clean");
+    }
+
+    scripts.SetAnswer("職業");
+    Expect(lua_gettop(scripts.m_luaState) == 0, "final SetAnswer leaves main Lua stack clean");
+    lua_getglobal(scripts.m_luaState, "answer");
+    const char* finalAnswer = lua_tostring(scripts.m_luaState, -1);
+    Expect(finalAnswer != nullptr && std::string(finalAnswer) == "職業",
+           "final global answer matches expected UTF-8 value");
+    lua_pop(scripts.m_luaState, 1);
+}
+
+// 驗證協程重複 yield(1) 不累積殘留結果、CleanupCoroutine 遞迴清理 waiter 安全且不存在函式不續跑
+static void TestYieldPopAndRecursiveWaiterCleanup()
+{
+    ScriptingSystem scripts;
+
+    // 測試不存在的函式不崩潰亦不殘留 active coroutine
+    scripts.AddScript("non_existent_func", { static_cast<lua_Integer>(1), std::string("a") });
+    Expect(!scripts.IsCoroutineActive("non_existent_func"),
+           "AddScript cleans up missing function without leaving active coroutine");
+
+    // 測試協程連續 yield(1) 300 次後堆疊保持穩定不成長
+    lua_State* loopCo = lua_newthread(scripts.m_luaState);
+    scripts.m_activeCoroutines["yield_loop"] = luaL_ref(scripts.m_luaState, LUA_REGISTRYINDEX);
+    const char* loopCode =
+        "for i = 1, 300 do\n"
+        "    coroutine.yield(1)\n"
+        "end\n"
+        "yield_loop_done = true\n";
+    Expect(luaL_loadstring(loopCo, loopCode) == LUA_OK, "yield_loop loads");
+    int firstRes = 0;
+    Expect(lua_resume(loopCo, scripts.m_luaState, 0, &firstRes) == LUA_YIELD, "yield_loop yields initially");
+    if (firstRes > 0)
+    {
+        lua_pop(loopCo, firstRes);
+    }
+    const int baselineTop = lua_gettop(loopCo);
+
+    for (int i = 0; i < 300; ++i)
+    {
+        scripts.ResumeCoroutine("yield_loop", {});
+        if (scripts.IsCoroutineYielded("yield_loop"))
+        {
+            Expect(lua_gettop(loopCo) <= baselineTop,
+                   "yield_loop coroutine stack does not grow across repeated yields");
+        }
+    }
+    Expect(!scripts.IsCoroutineActive("yield_loop"), "yield_loop finishes cleanly after 300 yields");
+    lua_getglobal(scripts.m_luaState, "yield_loop_done");
+    Expect(lua_toboolean(scripts.m_luaState, -1) == 1, "yield_loop completed execution");
+    lua_pop(scripts.m_luaState, 1);
+
+    // 測試 CleanupCoroutine 喚醒多個 waiter 並觸發 m_waiters 擴容與遞迴清理時不會發生迭代器失效
+    auto registerWaiter = [&](const std::string& key, const char* code) {
+        lua_State* co = lua_newthread(scripts.m_luaState);
+        scripts.m_activeCoroutines[key] = luaL_ref(scripts.m_luaState, LUA_REGISTRYINDEX);
+        Expect(luaL_loadstring(co, code) == LUA_OK, "waiter script loads: " + key);
+        int nres = 0;
+        Expect(lua_resume(co, scripts.m_luaState, 0, &nres) == LUA_YIELD, "waiter script yields: " + key);
+        if (nres > 0)
+        {
+            lua_pop(co, nres);
+        }
+    };
+
+    lua_State* rootCo = lua_newthread(scripts.m_luaState);
+    scripts.m_activeCoroutines["root_task"] = luaL_ref(scripts.m_luaState, LUA_REGISTRYINDEX);
+    Expect(luaL_loadstring(rootCo, "coroutine.yield()") == LUA_OK, "root_task loads");
+    int rootRes = 0;
+    Expect(lua_resume(rootCo, scripts.m_luaState, 0, &rootRes) == LUA_YIELD, "root_task yields");
+
+    for (int i = 0; i < 8; ++i)
+    {
+        const std::string wKey = "waiter_" + std::to_string(i);
+        registerWaiter(wKey, "coroutine.yield(99)");
+        scripts.m_waiters["root_task"].push_back(wKey);
+    }
+
+    // 先為每個 waiter 插入大量關聯待喚醒鍵以模擬 rehash 與巢狀喚醒
+    for (int i = 0; i < 8; ++i)
+    {
+        const std::string subWaiter = "sub_waiter_" + std::to_string(i);
+        registerWaiter(subWaiter, "coroutine.yield()");
+        scripts.m_waiters["waiter_" + std::to_string(i)].push_back(subWaiter);
+    }
+    for (int pad = 0; pad < 64; ++pad)
+    {
+        scripts.m_waiters["pad_key_" + std::to_string(pad)] = {};
+    }
+
+    scripts.CleanupCoroutine("root_task");
+    Expect(!scripts.IsCoroutineActive("root_task"), "root_task cleaned up");
+    for (int i = 0; i < 8; ++i)
+    {
+        Expect(!scripts.IsCoroutineActive("waiter_" + std::to_string(i)),
+               "waiter cleaned up cleanly");
+        Expect(!scripts.IsCoroutineActive("sub_waiter_" + std::to_string(i)),
+               "nested sub_waiter cleaned up cleanly");
+    }
+}
+
 int main()
 {
     g_Engine = std::make_unique<Engine>();
@@ -338,6 +461,8 @@ int main()
     TestInstrumentNotifications();
     TestMusicPlaysOnce();
     TestNpcResume();
+    TestSetAnswerDoesNotOverflowMainStack();
+    TestYieldPopAndRecursiveWaiterCleanup();
     if (failures == 0)
         std::cout << "All engine hook contract tests passed.\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

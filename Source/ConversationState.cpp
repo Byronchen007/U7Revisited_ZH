@@ -1081,8 +1081,10 @@ void ConversationState::Draw()
 
 	if (primaryHdFace == nullptr)
 	{
-		DrawTextureEx(*g_ResourceManager->GetTexture("U7FACES" + to_string(m_npcId) + to_string(m_npcFrame)), {4, 10}, 0, 2,
-		              WHITE);
+		if (Texture* primaryTex = g_ResourceManager->GetTexture("U7FACES" + to_string(m_npcId) + to_string(m_npcFrame)))
+		{
+			DrawTextureEx(*primaryTex, {4, 10}, 0, 2, WHITE);
+		}
 	}
 
 	if (!drawHiResNative)
@@ -1099,9 +1101,10 @@ void ConversationState::Draw()
 		}
 		if (secondHdFace == nullptr)
 		{
-			DrawTextureEx(
-				*g_ResourceManager->GetTexture("U7FACES" + to_string(m_secondSpeakerId) + to_string(m_secondSpeakerFrame)),
-				{4, 240}, 0, 2, WHITE);
+			if (Texture* secondTex = g_ResourceManager->GetTexture("U7FACES" + to_string(m_secondSpeakerId) + to_string(m_secondSpeakerFrame)))
+			{
+				DrawTextureEx(*secondTex, {4, 240}, 0, 2, WHITE);
+			}
 		}
 
 		if (!drawHiResNative)
